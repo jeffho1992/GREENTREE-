@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { addDays, addMonths, getUploadDir, newId, paymentsForTenancy, readDB, today, writeDB } from "./db";
-import { generateSchedule } from "./rent";
+import { applyTenancyRenewal, generateSchedule } from "./rent";
 import { runDueReminders, sendMoveInPackEmail, sendTestEmail } from "./reminders";
 import type {
   DB,
@@ -401,50 +401,13 @@ export async function renewOrReviewTenancyAction(fd: FormData) {
   const id = str(fd, "id");
   const t = db.tenancies.find((x) => x.id === id);
   if (!t) return;
-  const mode = (str(fd, "mode") || "renew") as "renew" | "periodic" | "section13";
-  const newEndDate = str(fd, "newEndDate");
-  const newRent = num(fd, "newRent") || t.rentAmount;
-  const effectiveDate = str(fd, "effectiveDate") || today();
-  const notes = str(fd, "notes") || undefined;
-
-  if (mode === "periodic") {
-    t.isPeriodic = true;
-    t.endDate = undefined;
-  } else if (mode === "renew" && newEndDate) {
-    t.isPeriodic = false;
-    t.endDate = newEndDate;
-    t.status = "active";
-  }
-
-  if (newRent !== t.rentAmount) {
-    t.rentReviews = t.rentReviews ?? [];
-    t.rentReviews.push({
-      id: newId(),
-      previousRent: t.rentAmount,
-      newRent,
-      effectiveDate,
-      noticeServedDate: today(),
-      method: mode === "section13" ? "section13" : mode === "renew" ? "renewal" : "agreement",
-      notes,
-    });
-    t.rentAmount = newRent;
-    for (const p of db.rentPayments) {
-      if (p.tenancyId === t.id && !p.paidDate && p.dueDate >= effectiveDate) {
-        p.amount = newRent;
-      }
-    }
-  }
-
-  if (mode === "renew" || mode === "periodic") {
-    const existing = db.rentPayments.filter((p) => p.tenancyId === t.id);
-    const lastDue = existing.map((p) => p.dueDate).sort().at(-1);
-    const startFrom = lastDue && lastDue > effectiveDate ? lastDue : effectiveDate;
-    const extra = generateSchedule(t, startFrom, 12).filter(
-      (s) => !existing.some((e) => e.dueDate === s.dueDate)
-    );
-    db.rentPayments.push(...extra);
-  }
-
+  applyTenancyRenewal(db, t, {
+    mode: (str(fd, "mode") || "renew") as "renew" | "periodic" | "section13",
+    newEndDate: str(fd, "newEndDate") || undefined,
+    newRent: num(fd, "newRent") || undefined,
+    effectiveDate: str(fd, "effectiveDate") || undefined,
+    notes: str(fd, "notes") || undefined,
+  });
   writeDB(db);
   refresh();
 }
