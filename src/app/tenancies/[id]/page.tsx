@@ -234,14 +234,17 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
                   >
                     Apply Renewal / Review
                   </button>
-                  <a
-                    href={`/api/v1/reports/section13?tenancyId=${ten.id}&newRent=${ten.rentAmount}&effectiveDate=${today()}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="submit"
+                    formAction="/api/v1/reports/section13"
+                    formMethod="GET"
+                    formTarget="_blank"
+                    name="tenancyId"
+                    value={ten.id}
                     className="rounded-md border border-green-700 px-3 py-1.5 text-xs font-medium text-green-800 hover:bg-green-50 dark:border-green-500 dark:text-green-400"
                   >
                     {t.openrent.section13Pdf}
-                  </a>
+                  </button>
                 </div>
               </form>
             )}
