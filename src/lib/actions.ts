@@ -173,6 +173,7 @@ export async function createTenancy(fd: FormData) {
     rentAmount: num(fd, "rentAmount"),
     rentFrequency: str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly",
     depositAmount: num(fd, "depositAmount") || undefined,
+    depositReceivedDate: str(fd, "depositReceivedDate") || undefined,
     holdingDepositAmount: num(fd, "holdingDepositAmount") || undefined,
     holdingDepositPaidDate: str(fd, "holdingDepositPaidDate") || undefined,
     depositScheme: (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"],
@@ -207,6 +208,7 @@ export async function updateTenancy(fd: FormData) {
   t.rentAmount = num(fd, "rentAmount") || t.rentAmount;
   t.rentFrequency = str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly";
   t.depositAmount = num(fd, "depositAmount") || undefined;
+  t.depositReceivedDate = str(fd, "depositReceivedDate") || undefined;
   t.holdingDepositAmount = num(fd, "holdingDepositAmount") || undefined;
   t.holdingDepositPaidDate = str(fd, "holdingDepositPaidDate") || undefined;
   t.depositScheme = (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"];

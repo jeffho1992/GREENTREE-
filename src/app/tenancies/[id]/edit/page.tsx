@@ -86,9 +86,14 @@ export default async function EditTenancyPage({ params }: { params: Promise<{ id
           </Field>
         </div>
 
-        <Field label={t.tenancy.depositProtectedDate}>
-          <TextInput name="depositProtectedDate" type="date" defaultValue={ten.depositProtectedDate ?? ""} />
-        </Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Deposit Received Date (30-day statutory clock)">
+            <TextInput name="depositReceivedDate" type="date" defaultValue={ten.depositReceivedDate ?? ""} />
+          </Field>
+          <Field label={t.tenancy.depositProtectedDate}>
+            <TextInput name="depositProtectedDate" type="date" defaultValue={ten.depositProtectedDate ?? ""} />
+          </Field>
+        </div>
 
         <Checkbox name="howToRentGiven" label={t.tenancy.howToRentGiven} defaultChecked={ten.howToRentGiven} />
         <Checkbox name="rightToRentChecked" label={t.tenancy.rightToRentChecked} defaultChecked={ten.rightToRentChecked} />

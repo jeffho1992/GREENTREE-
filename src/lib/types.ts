@@ -57,6 +57,7 @@ export interface Tenancy {
   holdingDepositAmount?: number;
   holdingDepositPaidDate?: string;
   depositAmount?: number;
+  depositReceivedDate?: string;
   depositScheme: DepositScheme;
   depositProtectedDate?: string;
   howToRentGiven: boolean;

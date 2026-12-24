@@ -50,10 +50,12 @@ export function checkDepositCompliance(tenancy: Tenancy, refDate = today()): Dep
   const securityDepositExceedsCap =
     (tenancy.depositAmount ?? 0) > securityDepositCap + 0.01;
 
-  const protectionDeadline = addDays(tenancy.startDate, 30);
+  const receivedBase = tenancy.depositReceivedDate || tenancy.startDate;
+  const protectionDeadline = addDays(receivedBase, 30);
   const daysToProtectionDeadline = daysUntil(protectionDeadline, refDate);
-  const hasDeposit = (tenancy.depositAmount ?? 0) > 0 && tenancy.depositScheme !== "none";
-  const protectionOverdue = hasDeposit && !tenancy.depositProtectedDate && daysToProtectionDeadline < 0;
+  const hasDeposit = (tenancy.depositAmount ?? 0) > 0;
+  const isProtected = Boolean(tenancy.depositProtectedDate) && tenancy.depositScheme !== "none";
+  const protectionOverdue = hasDeposit && !isProtected && daysToProtectionDeadline < 0;
 
   return {
     holdingDepositCap,

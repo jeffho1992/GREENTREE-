@@ -48,12 +48,13 @@ export function complianceFor(db: DB, property: Property, tenancy: Tenancy | und
 
   // Tenancy-start items — only when there is a tenancy
   if (tenancy) {
-    const hasDeposit = (tenancy.depositAmount ?? 0) > 0 && tenancy.depositScheme !== "none";
+    const hasDeposit = (tenancy.depositAmount ?? 0) > 0;
+    const isProtected = Boolean(tenancy.depositProtectedDate) && tenancy.depositScheme !== "none";
     items.push({
       key: "deposit",
       label: c.deposit,
-      status: !hasDeposit ? "na" : tenancy.depositProtectedDate ? "ok" : "missing",
-      detail: !hasDeposit ? undefined : tenancy.depositProtectedDate ?? undefined,
+      status: !hasDeposit ? "na" : isProtected ? "ok" : "missing",
+      detail: !hasDeposit ? undefined : isProtected ? tenancy.depositProtectedDate : undefined,
     });
     items.push({
       key: "depositInfo",
