@@ -571,7 +571,7 @@ export async function generateSection13NoticePdf(
   const w = new PdfWriter();
   await w.init(`Section 13 Rent Increase Notice - ${property.name}`);
   w.drawBanner(
-    "NOTICE PROPOSING A NEW RENT (SECTION 13 / FORM 4)",
+    "NOTICE PROPOSING A NEW RENT (SECTION 13 / FORM 4A)",
     "Housing Act 1988, Section 13(2) (England) | GreenTree Property Management"
   );
 
@@ -597,7 +597,7 @@ export async function generateSection13NoticePdf(
 
   w.sectionHeading("3. STATUTORY NOTES FOR TENANT");
   w.paragraph(
-    "1. This notice proposes a new rent under Section 13(2) of the Housing Act 1988 for a periodic assured or assured shorthold tenancy. At least one month's notice must be given for monthly/weekly periodic tenancies, and the starting date must fall on the beginning of a new rent period.",
+    "1. This notice proposes a new rent under Section 13(2) of the Housing Act 1988 (England, Form 4A). At least two months' notice must be given, and the starting date must fall on the beginning of a new rent period.",
     { size: 9 }
   );
   w.paragraph(
@@ -675,8 +675,11 @@ export async function generateTaxSummaryPdf(db: DB, taxYearStart: number): Promi
 
 export function generateTaxSummaryCsv(db: DB, taxYearStart: number): string {
   const summary = computeTaxYearSummary(db, taxYearStart);
-  const esc = (v: string | number | boolean | undefined) => {
-    const s = String(v ?? "");
+  const esc = (v: string | number | boolean | undefined, isNumeric = false) => {
+    let s = String(v ?? "");
+    if (!isNumeric && /^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines: string[] = [
@@ -689,17 +692,15 @@ export function generateTaxSummaryCsv(db: DB, taxYearStart: number): string {
     const prop = pid ? getProperty(db, pid)?.name ?? "" : "";
     lines.push(
       [
-        "RENT_INCOME",
-        p.paidDate,
-        prop,
-        "rent",
-        `Rent due ${p.dueDate}`,
-        (p.paidAmount ?? p.amount).toFixed(2),
-        "N/A",
-        p.method ?? "",
-      ]
-        .map(esc)
-        .join(",")
+        esc("RENT_INCOME"),
+        esc(p.paidDate),
+        esc(prop),
+        esc("rent"),
+        esc(`Rent due ${p.dueDate}`),
+        esc((p.paidAmount ?? p.amount).toFixed(2), true),
+        esc("N/A"),
+        esc(p.method ?? ""),
+      ].join(",")
     );
   }
   for (const e of db.expenses) {
@@ -707,17 +708,15 @@ export function generateTaxSummaryCsv(db: DB, taxYearStart: number): string {
     const prop = getProperty(db, e.propertyId)?.name ?? "";
     lines.push(
       [
-        "EXPENSE",
-        e.date,
-        prop,
-        e.category,
-        e.description,
-        (-Math.abs(e.amount)).toFixed(2),
-        e.allowableForTax ? "YES" : "NO",
-        e.receiptRef ?? e.vendor ?? "",
-      ]
-        .map(esc)
-        .join(",")
+        esc("EXPENSE"),
+        esc(e.date),
+        esc(prop),
+        esc(e.category),
+        esc(e.description),
+        esc((-Math.abs(e.amount)).toFixed(2), true),
+        esc(e.allowableForTax ? "YES" : "NO"),
+        esc(e.receiptRef ?? e.vendor ?? ""),
+      ].join(",")
     );
   }
   return lines.join("\n") + "\n";
