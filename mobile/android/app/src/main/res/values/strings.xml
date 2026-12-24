@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GreenTree PMS</string>
+    <string name="title_activity_main">GreenTree PMS</string>
+    <string name="package_name">com.greentree.pms</string>
+    <string name="custom_url_scheme">com.greentree.pms</string>
+</resources>

@@ -3,11 +3,11 @@ import { addDays, addMonths, daysUntil, newId } from "./db";
 
 export type RentStatus = "paid" | "partial" | "overdue" | "due" | "upcoming";
 
-export function paymentStatus(p: RentPayment): RentStatus {
+export function paymentStatus(p: RentPayment, refDate?: string): RentStatus {
   if (p.paidDate) {
     return (p.paidAmount ?? p.amount) >= p.amount ? "paid" : "partial";
   }
-  const d = daysUntil(p.dueDate);
+  const d = daysUntil(p.dueDate, refDate);
   if (d < 0) return "overdue";
   if (d <= 7) return "due";
   return "upcoming";

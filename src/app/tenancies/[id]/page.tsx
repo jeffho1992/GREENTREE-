@@ -33,10 +33,32 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
             {ten.tenantIds.map((tid) => getTenant(db, tid)?.name ?? "?").join(", ") || "—"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge color={ten.status === "active" ? "green" : ten.status === "upcoming" ? "blue" : "zinc"}>
             {t.tenancy[statusKey(ten.status)]}
           </Badge>
+          <Link
+            href={`/tenancies/${ten.id}/edit`}
+            className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
+            {t.common.edit}
+          </Link>
+          <a
+            href={`/api/v1/reports/tenancy-agreement?tenancyId=${ten.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-md border border-green-700 px-3 py-1.5 text-sm font-medium text-green-800 hover:bg-green-50 dark:border-green-500 dark:text-green-400 dark:hover:bg-zinc-800"
+          >
+            {t.tenancy.agreementPdf}
+          </a>
+          <a
+            href={`/api/v1/reports/rent-statement?tenancyId=${ten.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-md bg-green-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-800"
+          >
+            {t.tenancy.statementPdf}
+          </a>
           {ten.status !== "ended" && (
             <form action={endTenancy}>
               <input type="hidden" name="id" value={ten.id} />
@@ -130,7 +152,7 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
                   <td className="px-3 py-2">
                     <Badge color={statusColor[st]}>{t.rent[st]}</Badge>
                   </td>
-                  <td className="px-3 py-2" colSpan={p.paidDate ? 4 : 1}>
+                  <td className="px-3 py-2" colSpan={p.paidDate ? 1 : 4}>
                     {p.paidDate ? (
                       <>
                         {p.paidDate}

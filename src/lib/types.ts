@@ -86,10 +86,58 @@ export interface RentPayment {
   notes?: string;
 }
 
+export interface LandlordSettings {
+  name: string;
+  company?: string;
+  address?: string;
+  email?: string;
+  phone?: string;
+  bankDetails?: string;
+}
+
+export interface SmtpSettings {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+}
+
+export interface ReminderSettings {
+  enabled: boolean;
+  rentDueDaysBefore: number;
+  rentOverdueEnabled: boolean;
+  docExpiryDaysBefore: number;
+  ccLandlord: boolean;
+}
+
+export interface AppSettings {
+  landlord: LandlordSettings;
+  smtp: SmtpSettings;
+  reminders: ReminderSettings;
+  apiKey?: string;
+}
+
+export type ReminderType = "rent_due" | "rent_overdue" | "doc_expiring" | "doc_expired" | "test";
+
+export interface ReminderLog {
+  id: ID;
+  type: ReminderType;
+  refId?: ID; // rentPayment.id or document.id
+  recipient: string;
+  subject: string;
+  status: "sent" | "failed";
+  error?: string;
+  sentAt: string; // ISO timestamp
+}
+
 export interface DB {
   properties: Property[];
   tenants: Tenant[];
   tenancies: Tenancy[];
   documents: DocumentRec[];
   rentPayments: RentPayment[];
+  settings: AppSettings;
+  reminderLogs: ReminderLog[];
 }

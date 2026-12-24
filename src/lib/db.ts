@@ -1,11 +1,48 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { DB, DocumentRec, ID, Property, RentPayment, Tenancy, Tenant } from "./types";
+import type { AppSettings, DB, DocumentRec, ID, Property, RentPayment, Tenancy, Tenant } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const DB_FILE = path.join(DATA_DIR, "db.json");
-export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
+function getDataDir(): string {
+  return process.env.GREENTREE_DATA_DIR || path.join(process.cwd(), "data");
+}
+
+function getDbFile(): string {
+  return path.join(getDataDir(), "db.json");
+}
+
+export function getUploadDir(): string {
+  return path.join(getDataDir(), "uploads");
+}
+
+export const UPLOAD_DIR = path.join(process.cwd(), "data", "uploads");
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  landlord: {
+    name: "GreenTree Properties",
+    company: "",
+    address: "",
+    email: "",
+    phone: "",
+    bankDetails: "",
+  },
+  smtp: {
+    host: "",
+    port: 587,
+    secure: false,
+    user: "",
+    pass: "",
+    from: "",
+  },
+  reminders: {
+    enabled: true,
+    rentDueDaysBefore: 5,
+    rentOverdueEnabled: true,
+    docExpiryDaysBefore: 60,
+    ccLandlord: true,
+  },
+  apiKey: "",
+};
 
 const EMPTY: DB = {
   properties: [],
@@ -13,22 +50,64 @@ const EMPTY: DB = {
   tenancies: [],
   documents: [],
   rentPayments: [],
+  settings: DEFAULT_SETTINGS,
+  reminderLogs: [],
 };
+
+export function normalizeTenancyStatus(t: Tenancy, refDate = today()): Tenancy {
+  if (t.status === "upcoming" && t.startDate <= refDate) {
+    return { ...t, status: "active" };
+  }
+  return t;
+}
 
 export function readDB(): DB {
   try {
-    const raw = fs.readFileSync(DB_FILE, "utf8");
-    return { ...EMPTY, ...JSON.parse(raw) };
+    const raw = fs.readFileSync(getDbFile(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<DB>;
+    const refDate = today();
+    const tenancies = (parsed.tenancies ?? []).map((t) => normalizeTenancyStatus(t, refDate));
+    const settings: AppSettings = {
+      landlord: { ...DEFAULT_SETTINGS.landlord, ...(parsed.settings?.landlord ?? {}) },
+      smtp: { ...DEFAULT_SETTINGS.smtp, ...(parsed.settings?.smtp ?? {}) },
+      reminders: { ...DEFAULT_SETTINGS.reminders, ...(parsed.settings?.reminders ?? {}) },
+      apiKey: parsed.settings?.apiKey ?? DEFAULT_SETTINGS.apiKey,
+    };
+    return {
+      properties: parsed.properties ?? [],
+      tenants: parsed.tenants ?? [],
+      tenancies,
+      documents: parsed.documents ?? [],
+      rentPayments: parsed.rentPayments ?? [],
+      settings,
+      reminderLogs: parsed.reminderLogs ?? [],
+    };
   } catch {
-    return { ...EMPTY };
+    return {
+      ...EMPTY,
+      properties: [],
+      tenants: [],
+      tenancies: [],
+      documents: [],
+      rentPayments: [],
+      reminderLogs: [],
+      settings: {
+        landlord: { ...DEFAULT_SETTINGS.landlord },
+        smtp: { ...DEFAULT_SETTINGS.smtp },
+        reminders: { ...DEFAULT_SETTINGS.reminders },
+        apiKey: "",
+      },
+    };
   }
 }
 
 export function writeDB(db: DB) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = DB_FILE + ".tmp";
+  const dir = getDataDir();
+  const dbFile = getDbFile();
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = dbFile + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2), "utf8");
-  fs.renameSync(tmp, DB_FILE);
+  fs.renameSync(tmp, dbFile);
 }
 
 export function newId(): ID {
@@ -49,6 +128,10 @@ export function getTenant(db: DB, id: ID): Tenant | undefined {
 }
 export function getTenancy(db: DB, id: ID): Tenancy | undefined {
   return db.tenancies.find((t) => t.id === id);
+}
+
+export function formatAddress(p: Property): string {
+  return [p.addressLine1, p.addressLine2, p.city, p.postcode].filter(Boolean).join(", ");
 }
 
 export function tenanciesForProperty(db: DB, propertyId: ID): Tenancy[] {
@@ -73,6 +156,12 @@ export function paymentsForTenancy(db: DB, tenancyId: ID): RentPayment[] {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 }
 
+export function outstandingAmount(p: RentPayment): number {
+  if (!p.paidDate) return p.amount;
+  const paid = p.paidAmount ?? p.amount;
+  return Math.max(0, Number((p.amount - paid).toFixed(2)));
+}
+
 // ---------- dates ----------
 
 export function addMonths(date: string, months: number): string {
@@ -89,8 +178,10 @@ export function addDays(date: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-export function daysUntil(date: string): number {
-  return Math.round((new Date(date + "T00:00:00Z").getTime() - new Date(today() + "T00:00:00Z").getTime()) / 86400000);
+export function daysUntil(date: string, fromDate = today()): number {
+  return Math.round(
+    (new Date(date + "T00:00:00Z").getTime() - new Date(fromDate + "T00:00:00Z").getTime()) / 86400000
+  );
 }
 
 export function fmtGBP(n: number): string {
