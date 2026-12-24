@@ -13,7 +13,7 @@ import {
 import { complianceFor, countBadItems } from "./compliance";
 import { locales } from "./i18n";
 import { checkDepositCompliance, checkNoticeReadiness, computeTaxYearSummary } from "./uk";
-import { paymentStatus } from "./rent";
+import { effectiveRentForDate, paymentStatus } from "./rent";
 import type { DB } from "./types";
 
 const GREEN = rgb(0.086, 0.396, 0.204); // #166534
@@ -586,10 +586,11 @@ export async function generateSection13NoticePdf(
 
   w.sectionHeading("2. PROPOSED NEW RENT");
   const freqLabel = tenancy.rentFrequency === "monthly" ? "per calendar month" : "per week";
-  const diff = newRent - tenancy.rentAmount;
-  const pct = tenancy.rentAmount > 0 ? ((diff / tenancy.rentAmount) * 100).toFixed(1) : "0.0";
+  const currentRent = effectiveRentForDate(tenancy, today());
+  const diff = newRent - currentRent;
+  const pct = currentRent > 0 ? ((diff / currentRent) * 100).toFixed(1) : "0.0";
   w.keyValueRows([
-    ["Current Rent", `${fmtGBP(tenancy.rentAmount)} ${freqLabel}`],
+    ["Current Rent", `${fmtGBP(currentRent)} ${freqLabel}`],
     ["Proposed New Rent", `${fmtGBP(newRent)} ${freqLabel} (${diff >= 0 ? "+" : ""}${fmtGBP(diff)} / ${pct}%)`],
     ["Effective Start Date", effectiveDate],
     ["Tenancy Start Date", tenancy.startDate],
