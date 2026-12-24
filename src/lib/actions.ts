@@ -1,0 +1,264 @@
+"use server";
+
+import fs from "node:fs";
+import path from "node:path";
+import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { addDays, addMonths, newId, paymentsForTenancy, readDB, today, UPLOAD_DIR, writeDB } from "./db";
+import { generateSchedule } from "./rent";
+import type { DB, DocType, Tenancy } from "./types";
+import type { Locale } from "./i18n";
+
+function refresh() {
+  revalidatePath("/", "layout");
+}
+
+function str(fd: FormData, key: string): string {
+  return (fd.get(key) as string | null)?.trim() ?? "";
+}
+
+function num(fd: FormData, key: string): number {
+  const n = parseFloat(str(fd, key));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export async function setLocale(locale: Locale) {
+  const store = await cookies();
+  store.set("lang", locale, { path: "/", maxAge: 60 * 60 * 24 * 365 });
+}
+
+// ---------- Properties ----------
+
+export async function createProperty(fd: FormData) {
+  const db = readDB();
+  const id = newId();
+  db.properties.push({
+    id,
+    name: str(fd, "name"),
+    addressLine1: str(fd, "addressLine1"),
+    addressLine2: str(fd, "addressLine2") || undefined,
+    city: str(fd, "city"),
+    postcode: str(fd, "postcode"),
+    propertyType: (str(fd, "propertyType") || "house") as DB["properties"][0]["propertyType"],
+    bedrooms: num(fd, "bedrooms"),
+    hasGas: fd.get("hasGas") === "on",
+    licenceRequired: fd.get("licenceRequired") === "on",
+    notes: str(fd, "notes") || undefined,
+    createdAt: today(),
+  });
+  writeDB(db);
+  refresh();
+  redirect(`/properties/${id}`);
+}
+
+export async function updateProperty(fd: FormData) {
+  const db = readDB();
+  const p = db.properties.find((x) => x.id === str(fd, "id"));
+  if (!p) return;
+  p.name = str(fd, "name");
+  p.addressLine1 = str(fd, "addressLine1");
+  p.addressLine2 = str(fd, "addressLine2") || undefined;
+  p.city = str(fd, "city");
+  p.postcode = str(fd, "postcode");
+  p.propertyType = (str(fd, "propertyType") || "house") as typeof p.propertyType;
+  p.bedrooms = num(fd, "bedrooms");
+  p.hasGas = fd.get("hasGas") === "on";
+  p.licenceRequired = fd.get("licenceRequired") === "on";
+  p.notes = str(fd, "notes") || undefined;
+  writeDB(db);
+  refresh();
+  redirect(`/properties/${p.id}`);
+}
+
+export async function deleteProperty(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  const tenancyIds = db.tenancies.filter((t) => t.propertyId === id).map((t) => t.id);
+  db.properties = db.properties.filter((p) => p.id !== id);
+  db.tenancies = db.tenancies.filter((t) => t.propertyId !== id);
+  db.rentPayments = db.rentPayments.filter((r) => !tenancyIds.includes(r.tenancyId));
+  for (const d of db.documents.filter((d) => d.propertyId === id)) {
+    deleteUpload(d.fileName);
+  }
+  db.documents = db.documents.filter((d) => d.propertyId !== id);
+  writeDB(db);
+  refresh();
+  redirect("/properties");
+}
+
+// ---------- Tenants ----------
+
+export async function createTenant(fd: FormData) {
+  const db = readDB();
+  db.tenants.push({
+    id: newId(),
+    name: str(fd, "name"),
+    email: str(fd, "email") || undefined,
+    phone: str(fd, "phone") || undefined,
+    notes: str(fd, "notes") || undefined,
+    createdAt: today(),
+  });
+  writeDB(db);
+  refresh();
+  redirect("/tenants");
+}
+
+export async function updateTenant(fd: FormData) {
+  const db = readDB();
+  const t = db.tenants.find((x) => x.id === str(fd, "id"));
+  if (!t) return;
+  t.name = str(fd, "name");
+  t.email = str(fd, "email") || undefined;
+  t.phone = str(fd, "phone") || undefined;
+  t.notes = str(fd, "notes") || undefined;
+  writeDB(db);
+  refresh();
+  redirect("/tenants");
+}
+
+export async function deleteTenant(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  db.tenants = db.tenants.filter((t) => t.id !== id);
+  for (const ten of db.tenancies) {
+    ten.tenantIds = ten.tenantIds.filter((x) => x !== id);
+  }
+  writeDB(db);
+  refresh();
+  redirect("/tenants");
+}
+
+// ---------- Tenancies ----------
+
+export async function createTenancy(fd: FormData) {
+  const db = readDB();
+  const id = newId();
+  const startDate = str(fd, "startDate");
+  const tenancy: Tenancy = {
+    id,
+    propertyId: str(fd, "propertyId"),
+    tenantIds: fd.getAll("tenantIds").map(String),
+    startDate,
+    endDate: str(fd, "endDate") || undefined,
+    rentAmount: num(fd, "rentAmount"),
+    rentFrequency: str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly",
+    depositAmount: num(fd, "depositAmount") || undefined,
+    depositScheme: (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"],
+    depositProtectedDate: str(fd, "depositProtectedDate") || undefined,
+    howToRentGiven: fd.get("howToRentGiven") === "on",
+    rightToRentChecked: fd.get("rightToRentChecked") === "on",
+    status: startDate > today() ? "upcoming" : "active",
+    notes: str(fd, "notes") || undefined,
+    createdAt: today(),
+  };
+  db.tenancies.push(tenancy);
+  db.rentPayments.push(...generateSchedule(tenancy, startDate));
+  writeDB(db);
+  refresh();
+  redirect(`/tenancies/${id}`);
+}
+
+export async function endTenancy(fd: FormData) {
+  const db = readDB();
+  const t = db.tenancies.find((x) => x.id === str(fd, "id"));
+  if (!t) return;
+  t.status = "ended";
+  t.endDate = str(fd, "endDate") || today();
+  const lastDue = t.endDate;
+  db.rentPayments = db.rentPayments.filter((p) => !(p.tenancyId === t.id && !p.paidDate && p.dueDate > lastDue));
+  writeDB(db);
+  refresh();
+  redirect(`/tenancies/${t.id}`);
+}
+
+// ---------- Rent ----------
+
+export async function markRentPaid(fd: FormData) {
+  const db = readDB();
+  const p = db.rentPayments.find((x) => x.id === str(fd, "id"));
+  if (!p) return;
+  p.paidDate = str(fd, "paidDate") || today();
+  p.paidAmount = num(fd, "paidAmount") || p.amount;
+  p.method = str(fd, "method") || undefined;
+  p.notes = str(fd, "notes") || undefined;
+  writeDB(db);
+  refresh();
+}
+
+export async function unmarkRentPaid(fd: FormData) {
+  const db = readDB();
+  const p = db.rentPayments.find((x) => x.id === str(fd, "id"));
+  if (!p) return;
+  delete p.paidDate;
+  delete p.paidAmount;
+  delete p.method;
+  writeDB(db);
+  refresh();
+}
+
+export async function extendSchedule(fd: FormData) {
+  const db = readDB();
+  const t = db.tenancies.find((x) => x.id === str(fd, "id"));
+  if (!t || t.status === "ended") return;
+  const existing = paymentsForTenancy(db, t.id);
+  const last = existing[existing.length - 1];
+  const from = !last
+    ? t.startDate
+    : t.rentFrequency === "monthly"
+      ? addMonths(last.dueDate, 1)
+      : addDays(last.dueDate, 7);
+  db.rentPayments.push(...generateSchedule(t, from));
+  writeDB(db);
+  refresh();
+}
+
+// ---------- Documents ----------
+
+function deleteUpload(fileName?: string) {
+  if (!fileName) return;
+  const safe = path.basename(fileName);
+  try {
+    fs.unlinkSync(path.join(UPLOAD_DIR, safe));
+  } catch {
+    // already gone
+  }
+}
+
+export async function createDocument(fd: FormData) {
+  const db = readDB();
+  let fileName: string | undefined;
+  const file = fd.get("file");
+  if (file instanceof File && file.size > 0) {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    fileName = `${newId()}-${safe}`;
+    const buf = Buffer.from(await file.arrayBuffer());
+    fs.writeFileSync(path.join(UPLOAD_DIR, fileName), buf);
+  }
+  db.documents.push({
+    id: newId(),
+    propertyId: str(fd, "propertyId"),
+    tenancyId: str(fd, "tenancyId") || undefined,
+    type: (str(fd, "type") || "other") as DocType,
+    name: str(fd, "name"),
+    issueDate: str(fd, "issueDate") || undefined,
+    expiryDate: str(fd, "expiryDate") || undefined,
+    fileName,
+    notes: str(fd, "notes") || undefined,
+    createdAt: today(),
+  });
+  writeDB(db);
+  refresh();
+  redirect(str(fd, "propertyId") ? `/properties/${str(fd, "propertyId")}` : "/documents");
+}
+
+export async function deleteDocument(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  const doc = db.documents.find((d) => d.id === id);
+  if (doc) deleteUpload(doc.fileName);
+  db.documents = db.documents.filter((d) => d.id !== id);
+  writeDB(db);
+  refresh();
+}
