@@ -10,6 +10,7 @@ import {
   getUploadDir,
   newId,
   outstandingAmount,
+  readDB,
   today,
   writeDB,
 } from "./db";
@@ -344,13 +345,15 @@ export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<Re
     { filename: `tenancy-agreement-${tenancy.id.slice(0, 8)}.pdf`, content: astBytes, contentType: "application/pdf" },
   ];
 
-  const packTypes = new Set(["gas_safety", "epc", "eicr", "how_to_rent", "deposit_certificate", "deposit_prescribed_info"]);
+  const propertyPackTypes = new Set(["gas_safety", "epc", "eicr", "how_to_rent"]);
+  const tenancyOnlyPackTypes = new Set(["deposit_certificate", "deposit_prescribed_info"]);
   const uploadDir = getUploadDir();
   const attachedNames: string[] = ["Tenancy Agreement (AST PDF)"];
   for (const doc of db.documents) {
-    if (doc.propertyId !== property.id) continue;
-    if (doc.tenancyId && doc.tenancyId !== tenancy.id) continue;
-    if (!packTypes.has(doc.type) || !doc.fileName) continue;
+    if (doc.propertyId !== property.id || !doc.fileName) continue;
+    const isPropDoc = propertyPackTypes.has(doc.type) && (!doc.tenancyId || doc.tenancyId === tenancy.id);
+    const isTenancyDepositDoc = tenancyOnlyPackTypes.has(doc.type) && doc.tenancyId === tenancy.id;
+    if (!isPropDoc && !isTenancyDepositDoc) continue;
     const fp = path.join(uploadDir, path.basename(doc.fileName));
     if (fs.existsSync(fp)) {
       attachments.push({ filename: doc.fileName, content: fs.readFileSync(fp) });
@@ -370,7 +373,9 @@ export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<Re
       html,
       attachments,
     });
-    tenancy.moveInPackSentAt = now;
+    const fresh = readDB();
+    const freshTenancy = fresh.tenancies.find((t) => t.id === tenancyId);
+    if (freshTenancy) freshTenancy.moveInPackSentAt = now;
     const log: ReminderLog = {
       id: newId(),
       type: "move_in_pack",
@@ -380,9 +385,10 @@ export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<Re
       status: "sent",
       sentAt: now,
     };
-    appendLog(db, log);
+    appendLog(fresh, log);
     return log;
   } catch (err) {
+    const fresh = readDB();
     const log: ReminderLog = {
       id: newId(),
       type: "move_in_pack",
@@ -393,7 +399,7 @@ export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<Re
       error: err instanceof Error ? err.message : String(err),
       sentAt: now,
     };
-    appendLog(db, log);
+    appendLog(fresh, log);
     return log;
   }
 }
