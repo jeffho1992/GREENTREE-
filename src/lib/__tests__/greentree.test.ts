@@ -1,14 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, normalizeTenancyStatus, outstandingAmount } from "@/lib/db";
-import { paymentStatus, generateSchedule } from "@/lib/rent";
+import { applyTenancyRenewal, paymentStatus, generateSchedule } from "@/lib/rent";
 import { complianceFor, countBadItems } from "@/lib/compliance";
 import { locales } from "@/lib/i18n";
 import {
+  generateInspectionReportPdf,
   generatePortfolioSummaryPdf,
   generateRentStatementPdf,
+  generateSection13NoticePdf,
+  generateTaxSummaryCsv,
+  generateTaxSummaryPdf,
   generateTenancyAgreementPdf,
   pdfSafeText,
 } from "@/lib/pdf";
+import {
+  checkDepositCompliance,
+  checkNoticeReadiness,
+  computeTaxYearSummary,
+  maxHoldingDeposit,
+  maxSecurityDeposit,
+  ukTaxYearRange,
+} from "@/lib/uk";
 import { getPendingReminders, isSmtpConfigured } from "@/lib/reminders";
 import { requireAuth } from "@/lib/api";
 import type { DB } from "@/lib/types";
@@ -26,6 +38,7 @@ function makeSampleDB(): DB {
         bedrooms: 3,
         hasGas: true,
         licenceRequired: false,
+        currentValue: 240000,
         createdAt: "2026-01-01",
       },
     ],
@@ -116,6 +129,42 @@ function makeSampleDB(): DB {
       apiKey: "secret-mobile-key",
     },
     reminderLogs: [],
+    maintenanceTickets: [],
+    expenses: [
+      {
+        id: "exp-1",
+        propertyId: "prop-1",
+        date: "2026-06-15",
+        category: "repairs",
+        description: "Boiler service",
+        amount: 180,
+        allowableForTax: true,
+      },
+      {
+        id: "exp-2",
+        propertyId: "prop-1",
+        date: "2026-07-01",
+        category: "other",
+        description: "Capital upgrade",
+        amount: 500,
+        allowableForTax: false,
+      },
+    ],
+    inspections: [
+      {
+        id: "insp-1",
+        propertyId: "prop-1",
+        tenancyId: "tcy-1",
+        type: "check_in",
+        date: "2026-01-01",
+        inspector: "GreenTree Landlord",
+        gasMeter: "12345",
+        electricMeter: "67890",
+        keysHandedOver: "2 front door keys",
+        rooms: [{ room: "Living Room", condition: "good", notes: "Clean" }],
+        createdAt: "2026-01-01",
+      },
+    ],
   };
 }
 
@@ -201,5 +250,103 @@ describe("Email Reminders & Shared API Auth", () => {
 
     const query = new Request("http://localhost:3000/api/v1/reports/portfolio-summary?apiKey=secret-mobile-key");
     expect(requireAuth(query, db)).toBeNull();
+  });
+});
+
+describe("OpenRent UK statutory rules, Finance/Tax & new PDFs", () => {
+  it("enforces Tenant Fees Act 2019 1-week holding & 5/6-week security deposit caps", () => {
+    expect(maxHoldingDeposit(1200, "monthly")).toBe(276.92);
+    expect(maxSecurityDeposit(1200, "monthly")).toEqual({ weeks: 5, maxAmount: 1384.61 });
+    expect(maxSecurityDeposit(5000, "monthly").weeks).toBe(6);
+
+    const db = makeSampleDB();
+    const okCheck = checkDepositCompliance(db.tenancies[0], "2026-01-10");
+    expect(okCheck.securityDepositExceedsCap).toBe(false);
+    expect(okCheck.protectionOverdue).toBe(false);
+
+    const badTenancy = { ...db.tenancies[0], depositAmount: 2000, depositProtectedDate: undefined };
+    const badCheck = checkDepositCompliance(badTenancy, "2026-03-01");
+    expect(badCheck.securityDepositExceedsCap).toBe(true);
+    expect(badCheck.protectionOverdue).toBe(true);
+  });
+
+  it("checks statutory notice readiness blockers accurately", () => {
+    const db = makeSampleDB();
+    const res = checkNoticeReadiness(db, db.properties[0], db.tenancies[0]);
+    expect(res.ready).toBe(false);
+    expect(res.blockers.some((b) => b.key === "eicr")).toBe(true);
+  });
+
+  it("computes UK tax year (6 Apr – 5 Apr) P&L, allowable expenses & yield", () => {
+    expect(ukTaxYearRange(2026)).toEqual({ from: "2026-04-06", to: "2027-04-05", label: "2026/27" });
+    const db = makeSampleDB();
+    const summary = computeTaxYearSummary(db, 2026);
+    expect(summary.totalRentCollected).toBe(1900);
+    expect(summary.totalExpenses).toBe(680);
+    expect(summary.totalAllowableExpenses).toBe(180);
+    expect(summary.netTaxableProfit).toBe(1720);
+    expect(summary.byProperty[0].grossYieldPct).toBeCloseTo(0.79, 2);
+  });
+
+  it("generates valid Section 13, UK Tax Summary (PDF + CSV) and Inspection PDFs", async () => {
+    const db = makeSampleDB();
+    const s13 = await generateSection13NoticePdf(db, "tcy-1", 1300, "2027-02-01");
+    expect(Buffer.from(s13.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    const taxPdf = await generateTaxSummaryPdf(db, 2026);
+    expect(Buffer.from(taxPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    const csv = generateTaxSummaryCsv(db, 2026);
+    expect(csv).toContain("RENT_INCOME");
+    expect(csv).toContain("EXPENSE");
+
+    const inspPdf = await generateInspectionReportPdf(db, "insp-1");
+    expect(Buffer.from(inspPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+  });
+
+  it("neutralizes spreadsheet formulas in CSV, flags unprotected deposits, and handles renewal schedules", () => {
+    const db = makeSampleDB();
+    db.expenses.push({
+      id: "exp-formula",
+      propertyId: "prop-1",
+      date: "2026-07-01",
+      category: "other",
+      description: "=SUM(A1:A2)",
+      amount: 10,
+      allowableForTax: true,
+    });
+    const csv = generateTaxSummaryCsv(db, 2026);
+    expect(csv).toContain("'=SUM(A1:A2)");
+
+    const unprotected = {
+      ...db.tenancies[0],
+      depositScheme: "none" as const,
+      depositReceivedDate: "2025-12-01",
+      depositProtectedDate: undefined,
+    };
+    const depCheck = checkDepositCompliance(unprotected, "2026-01-05");
+    expect(depCheck.protectionDeadline).toBe("2025-12-31");
+    expect(depCheck.protectionOverdue).toBe(true);
+
+    const tcy = db.tenancies[0];
+    db.rentPayments.push({
+      id: "rp-partial-future",
+      tenancyId: tcy.id,
+      dueDate: "2027-02-01",
+      amount: 1200,
+      paidDate: "2027-01-10",
+      paidAmount: 400,
+    });
+    applyTenancyRenewal(db, tcy, {
+      mode: "renew",
+      newEndDate: "2027-12-31",
+      newRent: 1350,
+      effectiveDate: "2027-02-01",
+      refDate: "2026-12-24",
+    });
+    expect(tcy.rentAmount).toBe(1200);
+    const partial = db.rentPayments.find((p) => p.id === "rp-partial-future");
+    expect(partial?.amount).toBe(1350);
+    expect(db.rentPayments.some((p) => p.dueDate === "2027-03-01" && p.amount === 1350)).toBe(true);
   });
 });

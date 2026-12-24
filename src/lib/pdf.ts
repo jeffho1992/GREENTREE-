@@ -12,7 +12,8 @@ import {
 } from "./db";
 import { complianceFor, countBadItems } from "./compliance";
 import { locales } from "./i18n";
-import { paymentStatus } from "./rent";
+import { checkDepositCompliance, checkNoticeReadiness, computeTaxYearSummary } from "./uk";
+import { effectiveRentForDate, paymentStatus } from "./rent";
 import type { DB } from "./types";
 
 const GREEN = rgb(0.086, 0.396, 0.204); // #166534
@@ -253,17 +254,26 @@ export async function generateTenancyAgreementPdf(db: DB, tenancyId: string): Pr
   const freqLabel = tenancy.rentFrequency === "monthly" ? "per calendar month" : "per week";
   w.keyValueRows([
     ["Start Date", tenancy.startDate],
-    ["End Date (Fixed Term)", tenancy.endDate || "Periodic tenancy (rolling from start date)"],
+    ["End Date (Fixed Term)", tenancy.isPeriodic ? "Periodic tenancy (rolling)" : tenancy.endDate || "Periodic tenancy (rolling from start date)"],
     ["Rent Amount", `${fmtGBP(tenancy.rentAmount)} ${freqLabel}, payable in advance`],
+    ["Bills Included", tenancy.billsIncluded ? "Yes - utilities/bills included as agreed" : "No - tenant responsible for utilities & council tax"],
+    ["Pets Policy", tenancy.petsAllowed ? "Permitted (subject to reasonable care)" : "Not permitted without prior written landlord consent"],
+    ...(tenancy.breakClauseMonths
+      ? [["Break Clause", `Mutual break clause exercisable after ${tenancy.breakClauseMonths} months with 2 months' written notice`] as [string, string]]
+      : []),
     ["Payment Details", landlord.bankDetails || "Bank transfer / Standing Order as agreed with Landlord"],
   ]);
 
   w.sectionHeading("4. SECURITY DEPOSIT");
   const hasDeposit = (tenancy.depositAmount ?? 0) > 0 && tenancy.depositScheme !== "none";
+  const depCap = checkDepositCompliance(tenancy);
   w.keyValueRows([
-    ["Deposit Amount", hasDeposit ? fmtGBP(tenancy.depositAmount!) : "No deposit taken"],
+    ...(tenancy.holdingDepositAmount
+      ? [["Holding Deposit", `${fmtGBP(tenancy.holdingDepositAmount)} (1-week statutory cap: ${fmtGBP(depCap.holdingDepositCap)})`] as [string, string]]
+      : []),
+    ["Deposit Amount", hasDeposit ? `${fmtGBP(tenancy.depositAmount!)} (${depCap.securityDepositWeeks}-week cap: ${fmtGBP(depCap.securityDepositCap)})` : "No deposit taken"],
     ["Approved Scheme", hasDeposit ? tenancy.depositScheme : "N/A"],
-    ["Date Protected", tenancy.depositProtectedDate || (hasDeposit ? "Within 30 days of receipt" : "N/A")],
+    ["Date Protected", tenancy.depositProtectedDate || (hasDeposit ? `Within 30 days of receipt (by ${depCap.protectionDeadline})` : "N/A")],
   ]);
 
   w.sectionHeading("5. STATUTORY COMPLIANCE AT TENANCY START");
@@ -286,12 +296,19 @@ export async function generateTenancyAgreementPdf(db: DB, tenancyId: string): Pr
     w.paragraph(clause, { size: 9 });
   }
 
-  if (tenancy.notes) {
-    w.sectionHeading("7. SPECIAL CONDITIONS / NOTES");
-    w.paragraph(tenancy.notes, { size: 9 });
+  const specialText = [tenancy.customClauses, tenancy.notes].filter(Boolean).join("\n\n");
+  if (specialText) {
+    w.sectionHeading("7. SPECIAL CONDITIONS / CUSTOM CLAUSES");
+    w.paragraph(specialText, { size: 9 });
   }
 
-  w.sectionHeading(tenancy.notes ? "8. SIGNATURES" : "7. SIGNATURES");
+  w.sectionHeading(specialText ? "8. SIGNATURES" : "7. SIGNATURES");
+  if (tenancy.landlordSignedDate || tenancy.tenantSignedDate) {
+    w.keyValueRows([
+      ["Landlord Signed Date", tenancy.landlordSignedDate || "Pending"],
+      ["Tenant Signed Date", tenancy.tenantSignedDate || "Pending"],
+    ]);
+  }
   w.paragraph("By signing below, the Landlord and Tenant(s) agree to be bound by the terms of this Agreement.", {
     size: 9,
     color: MUTED,
@@ -534,5 +551,220 @@ export async function generatePortfolioSummaryPdf(db: DB): Promise<Uint8Array> {
   }
 
   w.addFooters("GreenTree PMS - Portfolio & Compliance Report");
+  return w.save();
+}
+
+export async function generateSection13NoticePdf(
+  db: DB,
+  tenancyId: string,
+  newRent: number,
+  effectiveDate: string
+): Promise<Uint8Array> {
+  const tenancy = db.tenancies.find((t) => t.id === tenancyId);
+  if (!tenancy) throw new Error("Tenancy not found");
+  const property = getProperty(db, tenancy.propertyId);
+  if (!property) throw new Error("Property not found");
+  const tenants = tenancy.tenantIds.map((id) => getTenant(db, id)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const landlord = db.settings.landlord;
+  const readiness = checkNoticeReadiness(db, property, tenancy);
+
+  const w = new PdfWriter();
+  await w.init(`Section 13 Rent Increase Notice - ${property.name}`);
+  w.drawBanner(
+    "NOTICE PROPOSING A NEW RENT (SECTION 13 / FORM 4A)",
+    "Housing Act 1988, Section 13(2) (England) | GreenTree Property Management"
+  );
+
+  w.sectionHeading("1. PARTIES & PREMISES");
+  w.keyValueRows([
+    ["To Tenant(s)", tenants.map((t) => t.name).join(", ") || "-"],
+    ["Property Address", formatAddress(property)],
+    ["From Landlord", [landlord.name, landlord.company].filter(Boolean).join(" / ") || "GreenTree Properties"],
+    ["Landlord Address", landlord.address || "-"],
+    ["Date of Notice", today()],
+  ]);
+
+  w.sectionHeading("2. PROPOSED NEW RENT");
+  const freqLabel = tenancy.rentFrequency === "monthly" ? "per calendar month" : "per week";
+  const currentRent = effectiveRentForDate(tenancy, today());
+  const diff = newRent - currentRent;
+  const pct = currentRent > 0 ? ((diff / currentRent) * 100).toFixed(1) : "0.0";
+  w.keyValueRows([
+    ["Current Rent", `${fmtGBP(currentRent)} ${freqLabel}`],
+    ["Proposed New Rent", `${fmtGBP(newRent)} ${freqLabel} (${diff >= 0 ? "+" : ""}${fmtGBP(diff)} / ${pct}%)`],
+    ["Effective Start Date", effectiveDate],
+    ["Tenancy Start Date", tenancy.startDate],
+  ]);
+
+  w.sectionHeading("3. STATUTORY NOTES FOR TENANT");
+  w.paragraph(
+    "1. This notice proposes a new rent under Section 13(2) of the Housing Act 1988 (England, Form 4A). At least two months' notice must be given, and the starting date must fall on the beginning of a new rent period.",
+    { size: 9 }
+  );
+  w.paragraph(
+    "2. If you accept the proposed new rent, you should pay the new amount from the effective date shown above. If you do not agree, you may refer this notice to the First-tier Tribunal (Property Chamber) before the effective date.",
+    { size: 9 }
+  );
+
+  w.sectionHeading("4. LANDLORD COMPLIANCE PRE-CHECK");
+  if (readiness.ready) {
+    w.paragraph("All statutory compliance checks (Gas/EPC/EICR/Deposit/How to Rent/Right to Rent) are satisfied.", {
+      size: 9,
+      color: GREEN,
+    });
+  } else {
+    w.paragraph("Warning — outstanding compliance items detected on record:", { size: 9, color: RED, bold: true });
+    for (const b of readiness.blockers) {
+      w.paragraph(`- ${b.label}: ${b.reason}`, { size: 8.8, color: RED, indent: 8 });
+    }
+  }
+
+  w.addFooters("GreenTree PMS - Section 13 Rent Increase Notice");
+  return w.save();
+}
+
+export async function generateTaxSummaryPdf(db: DB, taxYearStart: number): Promise<Uint8Array> {
+  const summary = computeTaxYearSummary(db, taxYearStart);
+  const w = new PdfWriter();
+  await w.init(`UK Tax Year Summary ${summary.label}`);
+  w.drawBanner(
+    `UK PROPERTY INCOME & TAX SUMMARY (${summary.label})`,
+    `Tax Period: ${summary.from} to ${summary.to} (6 April - 5 April) | HMRC Self Assessment Helper`
+  );
+
+  w.sectionHeading("1. PORTFOLIO FINANCIAL SUMMARY");
+  w.keyValueRows([
+    ["Landlord / Entity", [db.settings.landlord.name, db.settings.landlord.company].filter(Boolean).join(" / ") || "GreenTree Properties"],
+    ["UK Tax Year", `${summary.label} (${summary.from} to ${summary.to})`],
+    ["Gross Rental Income Collected", fmtGBP(summary.totalRentCollected)],
+    ["Total Property Expenses", fmtGBP(summary.totalExpenses)],
+    ["Allowable Deductible Expenses", fmtGBP(summary.totalAllowableExpenses)],
+    ["Estimated Net Taxable Profit", fmtGBP(summary.netTaxableProfit)],
+  ]);
+
+  w.sectionHeading("2. EXPENSES BY HMRC CATEGORY");
+  const catRows: [string, string][] = Object.entries(summary.byCategory)
+    .filter(([, amt]) => amt > 0)
+    .map(([cat, amt]) => [cat.replace(/_/g, " ").toUpperCase(), fmtGBP(amt)]);
+  if (catRows.length === 0) {
+    w.paragraph("No expenses recorded in this tax year.", { color: MUTED });
+  } else {
+    w.keyValueRows(catRows);
+  }
+
+  w.sectionHeading("3. PER-PROPERTY P&L AND YIELD");
+  if (summary.byProperty.length === 0) {
+    w.paragraph("No properties on record.", { color: MUTED });
+  } else {
+    for (const p of summary.byProperty) {
+      w.ensureSpace(26);
+      const yieldText =
+        p.grossYieldPct !== null && p.netYieldPct !== null
+          ? ` | Gross Yield: ${p.grossYieldPct}% | Net Yield: ${p.netYieldPct}%`
+          : "";
+      w.paragraph(p.propertyName, { bold: true, size: 9.5 });
+      w.paragraph(
+        `Income: ${fmtGBP(p.rentCollected)} | Expenses: ${fmtGBP(p.expensesTotal)} | Net: ${fmtGBP(p.netProfit)}${yieldText}`,
+        { size: 8.8, color: p.netProfit >= 0 ? GREEN : RED, indent: 10 }
+      );
+    }
+  }
+
+  w.addFooters(`GreenTree PMS - UK Tax Summary ${summary.label}`);
+  return w.save();
+}
+
+export function generateTaxSummaryCsv(db: DB, taxYearStart: number): string {
+  const summary = computeTaxYearSummary(db, taxYearStart);
+  const esc = (v: string | number | boolean | undefined, isNumeric = false) => {
+    let s = String(v ?? "");
+    if (!isNumeric && /^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines: string[] = [
+    ["Type", "Date", "Property", "Category", "Description", "Amount_GBP", "Allowable_For_Tax", "Reference"].join(","),
+  ];
+  const tenancyToProp = new Map(db.tenancies.map((t) => [t.id, t.propertyId]));
+  for (const p of db.rentPayments) {
+    if (!p.paidDate || p.paidDate < summary.from || p.paidDate > summary.to) continue;
+    const pid = tenancyToProp.get(p.tenancyId);
+    const prop = pid ? getProperty(db, pid)?.name ?? "" : "";
+    lines.push(
+      [
+        esc("RENT_INCOME"),
+        esc(p.paidDate),
+        esc(prop),
+        esc("rent"),
+        esc(`Rent due ${p.dueDate}`),
+        esc((p.paidAmount ?? p.amount).toFixed(2), true),
+        esc("N/A"),
+        esc(p.method ?? ""),
+      ].join(",")
+    );
+  }
+  for (const e of db.expenses) {
+    if (e.date < summary.from || e.date > summary.to) continue;
+    const prop = getProperty(db, e.propertyId)?.name ?? "";
+    lines.push(
+      [
+        esc("EXPENSE"),
+        esc(e.date),
+        esc(prop),
+        esc(e.category),
+        esc(e.description),
+        esc((-Math.abs(e.amount)).toFixed(2), true),
+        esc(e.allowableForTax ? "YES" : "NO"),
+        esc(e.receiptRef ?? e.vendor ?? ""),
+      ].join(",")
+    );
+  }
+  return lines.join("\n") + "\n";
+}
+
+export async function generateInspectionReportPdf(db: DB, inspectionId: string): Promise<Uint8Array> {
+  const insp = db.inspections.find((i) => i.id === inspectionId);
+  if (!insp) throw new Error("Inspection not found");
+  const prop = getProperty(db, insp.propertyId);
+  const w = new PdfWriter();
+  await w.init(`Inspection Report - ${prop?.name ?? insp.propertyId}`);
+  w.drawBanner(
+    `PROPERTY ${insp.type.replace("_", "-").toUpperCase()} INVENTORY & INSPECTION`,
+    `${prop ? `${prop.name} (${formatAddress(prop)})` : insp.propertyId} | Date: ${insp.date}`
+  );
+
+  w.sectionHeading("1. INSPECTION DETAILS & METER READINGS");
+  w.keyValueRows([
+    ["Inspection Type", insp.type.replace("_", " ").toUpperCase()],
+    ["Date", insp.date],
+    ["Inspector", insp.inspector || db.settings.landlord.name || "-"],
+    ["Gas Meter", insp.gasMeter || "-"],
+    ["Electric Meter", insp.electricMeter || "-"],
+    ["Water Meter", insp.waterMeter || "-"],
+    ["Keys Handed Over", insp.keysHandedOver || "-"],
+  ]);
+
+  w.sectionHeading("2. ROOM-BY-ROOM CONDITION LOG");
+  if (insp.rooms.length === 0) {
+    w.paragraph("No room entries logged.", { color: MUTED });
+  } else {
+    for (const r of insp.rooms) {
+      w.ensureSpace(24);
+      w.paragraph(`${r.room} — Condition: ${r.condition.toUpperCase()}`, {
+        bold: true,
+        size: 9.5,
+        color: r.condition === "poor" ? RED : r.condition === "fair" ? AMBER : GREEN,
+      });
+      if (r.notes) w.paragraph(r.notes, { size: 8.8, indent: 10 });
+    }
+  }
+
+  if (insp.overallNotes) {
+    w.sectionHeading("3. OVERALL NOTES");
+    w.paragraph(insp.overallNotes, { size: 9 });
+  }
+
+  w.addFooters("GreenTree PMS - Inventory & Inspection Report");
   return w.save();
 }

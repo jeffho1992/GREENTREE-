@@ -13,6 +13,7 @@ const typeBadgeColor: Record<ReminderType, "red" | "amber" | "blue" | "zinc"> = 
   doc_expired: "red",
   rent_due: "blue",
   doc_expiring: "amber",
+  move_in_pack: "blue",
   test: "zinc",
 };
 
@@ -28,6 +29,7 @@ export default async function RemindersPage() {
       rent_overdue: t.reminders.rentOverdue,
       doc_expiring: t.reminders.docExpiring,
       doc_expired: t.reminders.docExpired,
+      move_in_pack: "Move-in Pack",
       test: t.reminders.test,
     })[type];
 

@@ -130,7 +130,28 @@ export class GreenTreeClient {
     });
   }
 
-  pdfUrl(kind: "tenancy-agreement" | "rent-statement" | "portfolio-summary", params?: Record<string, string>): string {
+  maintenance() {
+    return this.request<{ tickets: MaintenanceTicketItem[] }>("/api/v1/maintenance");
+  }
+
+  createMaintenance(body: { propertyId: string; title: string; priority?: string; category?: string }) {
+    return this.request<{ ticket: MaintenanceTicketItem }>("/api/v1/maintenance", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  resolveMaintenance(id: string) {
+    return this.request<{ ticket: MaintenanceTicketItem }>(`/api/v1/maintenance/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "resolved" }),
+    });
+  }
+
+  pdfUrl(
+    kind: "tenancy-agreement" | "rent-statement" | "portfolio-summary" | "section13" | "tax-summary" | "inspection",
+    params?: Record<string, string>
+  ): string {
     const qs = new URLSearchParams(params ?? {});
     if (this.cfg.apiKey.trim()) qs.set("apiKey", this.cfg.apiKey.trim());
     const q = qs.toString();
@@ -148,11 +169,27 @@ export interface DashboardRes {
     overdueAmount: number;
     expiringDocsCount: number;
     complianceIssuesCount: number;
+    openMaintenanceCount?: number;
+    depositWarningsCount?: number;
+    taxYearNetProfit?: number;
   };
   overdueRent: RentPaymentItem[];
   dueSoonRent: RentPaymentItem[];
   expiringDocs: Array<{ id: string; name: string; propertyName: string; expiryDate: string; daysUntilExpiry: number }>;
   complianceIssues: Array<{ propertyId: string; propertyName: string; badCount: number }>;
+  openMaintenance?: MaintenanceTicketItem[];
+}
+
+export interface MaintenanceTicketItem {
+  id: string;
+  propertyId: string;
+  propertyName?: string;
+  title: string;
+  category: string;
+  priority: string;
+  status: string;
+  reportedDate: string;
+  actualCost?: number;
 }
 
 export interface PropertyItem {

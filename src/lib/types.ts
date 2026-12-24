@@ -11,20 +11,40 @@ export interface Property {
   bedrooms: number;
   hasGas: boolean;
   licenceRequired: boolean;
+  purchasePrice?: number;
+  currentValue?: number;
   notes?: string;
   createdAt: string;
 }
+
+export type ReferencingStatus = "not_started" | "in_progress" | "passed" | "failed";
 
 export interface Tenant {
   id: ID;
   name: string;
   email?: string;
   phone?: string;
+  referencingStatus?: ReferencingStatus;
+  creditCheckPassed?: boolean;
+  affordabilityPassed?: boolean;
+  previousLandlordRef?: boolean;
+  guarantorName?: string;
+  guarantorContact?: string;
   notes?: string;
   createdAt: string;
 }
 
 export type DepositScheme = "DPS" | "MyDeposits" | "TDS" | "other" | "none";
+
+export interface RentReview {
+  id: ID;
+  previousRent: number;
+  newRent: number;
+  effectiveDate: string;
+  noticeServedDate?: string;
+  method: "section13" | "renewal" | "agreement";
+  notes?: string;
+}
 
 export interface Tenancy {
   id: ID;
@@ -34,11 +54,23 @@ export interface Tenancy {
   endDate?: string; // YYYY-MM-DD
   rentAmount: number; // GBP per period
   rentFrequency: "monthly" | "weekly";
+  holdingDepositAmount?: number;
+  holdingDepositPaidDate?: string;
   depositAmount?: number;
+  depositReceivedDate?: string;
   depositScheme: DepositScheme;
   depositProtectedDate?: string;
   howToRentGiven: boolean;
   rightToRentChecked: boolean;
+  breakClauseMonths?: number;
+  petsAllowed?: boolean;
+  billsIncluded?: boolean;
+  customClauses?: string;
+  landlordSignedDate?: string;
+  tenantSignedDate?: string;
+  moveInPackSentAt?: string;
+  isPeriodic?: boolean;
+  rentReviews?: RentReview[];
   status: "upcoming" | "active" | "ended";
   notes?: string;
   createdAt: string;
@@ -119,17 +151,96 @@ export interface AppSettings {
   apiKey?: string;
 }
 
-export type ReminderType = "rent_due" | "rent_overdue" | "doc_expiring" | "doc_expired" | "test";
+export type ReminderType = "rent_due" | "rent_overdue" | "doc_expiring" | "doc_expired" | "move_in_pack" | "test";
 
 export interface ReminderLog {
   id: ID;
   type: ReminderType;
-  refId?: ID; // rentPayment.id or document.id
+  refId?: ID; // rentPayment.id or document.id or tenancy.id
   recipient: string;
   subject: string;
   status: "sent" | "failed";
   error?: string;
   sentAt: string; // ISO timestamp
+}
+
+export type MaintenancePriority = "low" | "medium" | "high" | "emergency";
+export type MaintenanceStatus = "open" | "quoted" | "in_progress" | "resolved";
+export type MaintenanceCategory =
+  | "plumbing"
+  | "electrical"
+  | "heating"
+  | "appliances"
+  | "structural"
+  | "damp_mould"
+  | "garden"
+  | "other";
+
+export interface MaintenanceTicket {
+  id: ID;
+  propertyId: ID;
+  tenancyId?: ID;
+  title: string;
+  description?: string;
+  category: MaintenanceCategory;
+  priority: MaintenancePriority;
+  status: MaintenanceStatus;
+  contractorName?: string;
+  contractorPhone?: string;
+  estimatedCost?: number;
+  actualCost?: number;
+  reportedDate: string;
+  resolvedDate?: string;
+  linkedExpenseId?: ID;
+  notes?: string;
+}
+
+export type ExpenseCategory =
+  | "repairs"
+  | "insurance"
+  | "certificates"
+  | "mortgage_interest"
+  | "licence"
+  | "management"
+  | "utilities"
+  | "other";
+
+export interface Expense {
+  id: ID;
+  propertyId: ID;
+  tenancyId?: ID;
+  date: string; // YYYY-MM-DD
+  category: ExpenseCategory;
+  description: string;
+  amount: number;
+  vendor?: string;
+  allowableForTax: boolean;
+  receiptRef?: string;
+}
+
+export type InspectionType = "check_in" | "routine" | "check_out";
+export type RoomCondition = "excellent" | "good" | "fair" | "poor";
+
+export interface InspectionRoom {
+  room: string;
+  condition: RoomCondition;
+  notes?: string;
+}
+
+export interface Inspection {
+  id: ID;
+  propertyId: ID;
+  tenancyId?: ID;
+  type: InspectionType;
+  date: string; // YYYY-MM-DD
+  inspector?: string;
+  gasMeter?: string;
+  electricMeter?: string;
+  waterMeter?: string;
+  keysHandedOver?: string;
+  rooms: InspectionRoom[];
+  overallNotes?: string;
+  createdAt: string;
 }
 
 export interface DB {
@@ -140,4 +251,7 @@ export interface DB {
   rentPayments: RentPayment[];
   settings: AppSettings;
   reminderLogs: ReminderLog[];
+  maintenanceTickets: MaintenanceTicket[];
+  expenses: Expense[];
+  inspections: Inspection[];
 }

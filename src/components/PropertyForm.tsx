@@ -48,6 +48,14 @@ export default function PropertyForm({
           <TextInput name="bedrooms" type="number" min={0} defaultValue={p?.bedrooms ?? 1} />
         </Field>
       </div>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Purchase Price (£, optional)">
+          <TextInput name="purchasePrice" type="number" step="0.01" defaultValue={p?.purchasePrice} />
+        </Field>
+        <Field label="Current Value (£, for Net Yield)">
+          <TextInput name="currentValue" type="number" step="0.01" defaultValue={p?.currentValue} />
+        </Field>
+      </div>
       <Checkbox name="hasGas" label={t.property.hasGas} defaultChecked={p?.hasGas ?? true} />
       <Checkbox name="licenceRequired" label={t.property.licenceRequired} defaultChecked={p?.licenceRequired} />
       <Field label={t.common.notes}>

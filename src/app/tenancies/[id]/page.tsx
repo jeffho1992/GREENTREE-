@@ -2,9 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Card, Table, TextInput, SelectInput } from "@/components/ui";
 import ConfirmButton from "@/components/ConfirmButton";
-import { endTenancy, extendSchedule, markRentPaid, unmarkRentPaid } from "@/lib/actions";
+import {
+  endTenancy,
+  extendSchedule,
+  markRentPaid,
+  renewOrReviewTenancyAction,
+  sendMoveInPackAction,
+  unmarkRentPaid,
+} from "@/lib/actions";
 import { fmtGBP, getProperty, getTenant, paymentsForTenancy, readDB, today } from "@/lib/db";
-import { paymentStatus } from "@/lib/rent";
+import { effectiveRentForDate, paymentStatus } from "@/lib/rent";
+import { checkDepositCompliance, checkNoticeReadiness } from "@/lib/uk";
 import { getT } from "@/lib/i18n";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +29,9 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
   const prop = getProperty(db, ten.propertyId);
   const payments = paymentsForTenancy(db, id);
   const statusKey = (s: string) => `status${s[0].toUpperCase()}${s.slice(1)}` as "statusActive";
+  const depCheck = checkDepositCompliance(ten);
+  const noticeCheck = prop ? checkNoticeReadiness(db, prop, ten) : { ready: true, blockers: [] };
+  const tenants = ten.tenantIds.map((tid) => getTenant(db, tid)).filter((x): x is NonNullable<typeof x> => Boolean(x));
 
   return (
     <div className="flex flex-col gap-6">
@@ -28,7 +39,7 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
         <div>
           <h1 className="text-2xl font-bold">{prop?.name ?? "?"}</h1>
           <p className="text-sm text-zinc-500">
-            {ten.startDate} → {ten.endDate ?? "…"} · {fmtGBP(ten.rentAmount)}/
+            {ten.startDate} → {ten.endDate ?? "…"} · {fmtGBP(effectiveRentForDate(ten, today()))}/
             {ten.rentFrequency === "monthly" ? t.tenancy.monthly : t.tenancy.weekly} ·{" "}
             {ten.tenantIds.map((tid) => getTenant(db, tid)?.name ?? "?").join(", ") || "—"}
           </p>
@@ -123,6 +134,128 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
                 ))}
             </ul>
           )}
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title={t.openrent.onboarding}>
+          <div className="flex flex-col gap-3 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-500">{t.openrent.holdingCap}</span>
+              <Badge color={depCheck.holdingDepositExceedsCap ? "red" : "green"}>
+                {ten.holdingDepositAmount ? fmtGBP(ten.holdingDepositAmount) : "£0.00"} / max {fmtGBP(depCheck.holdingDepositCap)}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-500">{t.openrent.securityCap} ({depCheck.securityDepositWeeks}w)</span>
+              <Badge color={depCheck.securityDepositExceedsCap ? "red" : "green"}>
+                {ten.depositAmount ? fmtGBP(ten.depositAmount) : "£0.00"} / max {fmtGBP(depCheck.securityDepositCap)}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-500">{t.openrent.protectionDeadline}</span>
+              <Badge color={depCheck.protectionOverdue ? "red" : ten.depositProtectedDate ? "green" : "amber"}>
+                {ten.depositProtectedDate
+                  ? `Protected ${ten.depositProtectedDate}`
+                  : `Due ${depCheck.protectionDeadline} (${depCheck.daysToProtectionDeadline}d)`}
+              </Badge>
+            </div>
+            {tenants.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-xs text-zinc-500">{t.openrent.referencing}:</span>
+                {tenants.map((tn) => (
+                  <Badge
+                    key={tn.id}
+                    color={
+                      tn.referencingStatus === "passed"
+                        ? "green"
+                        : tn.referencingStatus === "failed"
+                          ? "red"
+                          : "amber"
+                    }
+                  >
+                    {tn.name}: {(tn.referencingStatus ?? "not_started").replace("_", " ")}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+              <span className="text-xs text-zinc-500">
+                {ten.moveInPackSentAt ? `Move-in pack sent ${ten.moveInPackSentAt.slice(0, 10)}` : "Move-in pack not sent yet"}
+              </span>
+              <form action={sendMoveInPackAction}>
+                <input type="hidden" name="tenancyId" value={ten.id} />
+                <button
+                  type="submit"
+                  className="rounded-md bg-green-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-800"
+                >
+                  {t.openrent.sendMoveInPack}
+                </button>
+              </form>
+            </div>
+          </div>
+        </Card>
+
+        <Card title={t.openrent.renewalTitle}>
+          <div className="flex flex-col gap-3 text-sm">
+            <div className="rounded-md border border-zinc-200 p-2.5 dark:border-zinc-800">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">{t.openrent.noticeReadiness}</span>
+                <Badge color={noticeCheck.ready ? "green" : "red"}>
+                  {noticeCheck.ready ? t.openrent.noticeReady : `${noticeCheck.blockers.length} blocker(s)`}
+                </Badge>
+              </div>
+              {!noticeCheck.ready && (
+                <ul className="mt-1.5 list-disc pl-4 text-xs text-red-700 dark:text-red-400">
+                  {noticeCheck.blockers.map((b) => (
+                    <li key={b.key}>
+                      {b.label}: {b.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {ten.status !== "ended" && (
+              <form action={renewOrReviewTenancyAction} className="grid grid-cols-2 gap-2">
+                <input type="hidden" name="id" value={ten.id} />
+                <SelectInput name="mode" defaultValue="renew">
+                  <option value="renew">Renew Fixed Term</option>
+                  <option value="periodic">Convert to Periodic</option>
+                  <option value="section13">Section 13 Rent Review</option>
+                </SelectInput>
+                <TextInput name="newRent" type="number" step="0.01" defaultValue={effectiveRentForDate(ten, today())} placeholder="New rent (£)" />
+                <TextInput name="effectiveDate" type="date" defaultValue={today()} />
+                <TextInput name="newEndDate" type="date" defaultValue={ten.endDate ?? ""} placeholder="New end date" />
+                <div className="col-span-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    className="rounded-md bg-green-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-800"
+                  >
+                    Apply Renewal / Review
+                  </button>
+                  <button
+                    type="submit"
+                    formAction="/api/v1/reports/section13"
+                    formMethod="GET"
+                    formTarget="_blank"
+                    name="tenancyId"
+                    value={ten.id}
+                    className="rounded-md border border-green-700 px-3 py-1.5 text-xs font-medium text-green-800 hover:bg-green-50 dark:border-green-500 dark:text-green-400"
+                  >
+                    {t.openrent.section13Pdf}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {(ten.rentReviews?.length ?? 0) > 0 && (
+              <div className="text-xs text-zinc-500">
+                Recent rent reviews:{" "}
+                {ten.rentReviews!.map((r) => `${fmtGBP(r.previousRent)} → ${fmtGBP(r.newRent)} (${r.effectiveDate}, ${r.method})`).join(" · ")}
+              </div>
+            )}
+          </div>
         </Card>
       </div>
 

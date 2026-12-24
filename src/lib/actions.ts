@@ -6,9 +6,21 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { addDays, addMonths, getUploadDir, newId, paymentsForTenancy, readDB, today, writeDB } from "./db";
-import { generateSchedule } from "./rent";
-import { runDueReminders, sendTestEmail } from "./reminders";
-import type { DB, DocType, Tenancy } from "./types";
+import { applyTenancyRenewal, generateSchedule } from "./rent";
+import { runDueReminders, sendMoveInPackEmail, sendTestEmail } from "./reminders";
+import type {
+  DB,
+  DocType,
+  ExpenseCategory,
+  InspectionRoom,
+  InspectionType,
+  MaintenanceCategory,
+  MaintenancePriority,
+  MaintenanceStatus,
+  ReferencingStatus,
+  RoomCondition,
+  Tenancy,
+} from "./types";
 import type { Locale } from "./i18n";
 
 function refresh() {
@@ -45,6 +57,8 @@ export async function createProperty(fd: FormData) {
     bedrooms: num(fd, "bedrooms"),
     hasGas: fd.get("hasGas") === "on",
     licenceRequired: fd.get("licenceRequired") === "on",
+    purchasePrice: num(fd, "purchasePrice") || undefined,
+    currentValue: num(fd, "currentValue") || undefined,
     notes: str(fd, "notes") || undefined,
     createdAt: today(),
   });
@@ -66,6 +80,8 @@ export async function updateProperty(fd: FormData) {
   p.bedrooms = num(fd, "bedrooms");
   p.hasGas = fd.get("hasGas") === "on";
   p.licenceRequired = fd.get("licenceRequired") === "on";
+  p.purchasePrice = num(fd, "purchasePrice") || undefined;
+  p.currentValue = num(fd, "currentValue") || undefined;
   p.notes = str(fd, "notes") || undefined;
   writeDB(db);
   refresh();
@@ -97,6 +113,12 @@ export async function createTenant(fd: FormData) {
     name: str(fd, "name"),
     email: str(fd, "email") || undefined,
     phone: str(fd, "phone") || undefined,
+    referencingStatus: (str(fd, "referencingStatus") || "not_started") as ReferencingStatus,
+    creditCheckPassed: fd.get("creditCheckPassed") === "on",
+    affordabilityPassed: fd.get("affordabilityPassed") === "on",
+    previousLandlordRef: fd.get("previousLandlordRef") === "on",
+    guarantorName: str(fd, "guarantorName") || undefined,
+    guarantorContact: str(fd, "guarantorContact") || undefined,
     notes: str(fd, "notes") || undefined,
     createdAt: today(),
   });
@@ -112,6 +134,12 @@ export async function updateTenant(fd: FormData) {
   t.name = str(fd, "name");
   t.email = str(fd, "email") || undefined;
   t.phone = str(fd, "phone") || undefined;
+  t.referencingStatus = (str(fd, "referencingStatus") || "not_started") as ReferencingStatus;
+  t.creditCheckPassed = fd.get("creditCheckPassed") === "on";
+  t.affordabilityPassed = fd.get("affordabilityPassed") === "on";
+  t.previousLandlordRef = fd.get("previousLandlordRef") === "on";
+  t.guarantorName = str(fd, "guarantorName") || undefined;
+  t.guarantorContact = str(fd, "guarantorContact") || undefined;
   t.notes = str(fd, "notes") || undefined;
   writeDB(db);
   refresh();
@@ -145,10 +173,19 @@ export async function createTenancy(fd: FormData) {
     rentAmount: num(fd, "rentAmount"),
     rentFrequency: str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly",
     depositAmount: num(fd, "depositAmount") || undefined,
+    depositReceivedDate: str(fd, "depositReceivedDate") || undefined,
+    holdingDepositAmount: num(fd, "holdingDepositAmount") || undefined,
+    holdingDepositPaidDate: str(fd, "holdingDepositPaidDate") || undefined,
     depositScheme: (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"],
     depositProtectedDate: str(fd, "depositProtectedDate") || undefined,
     howToRentGiven: fd.get("howToRentGiven") === "on",
     rightToRentChecked: fd.get("rightToRentChecked") === "on",
+    breakClauseMonths: num(fd, "breakClauseMonths") || undefined,
+    petsAllowed: fd.get("petsAllowed") === "on",
+    billsIncluded: fd.get("billsIncluded") === "on",
+    customClauses: str(fd, "customClauses") || undefined,
+    landlordSignedDate: str(fd, "landlordSignedDate") || undefined,
+    tenantSignedDate: str(fd, "tenantSignedDate") || undefined,
     status: startDate > today() ? "upcoming" : "active",
     notes: str(fd, "notes") || undefined,
     createdAt: today(),
@@ -168,13 +205,35 @@ export async function updateTenancy(fd: FormData) {
   t.tenantIds = fd.getAll("tenantIds").map(String);
   t.startDate = str(fd, "startDate") || t.startDate;
   t.endDate = str(fd, "endDate") || undefined;
-  t.rentAmount = num(fd, "rentAmount") || t.rentAmount;
+  const editedRent = num(fd, "rentAmount") || t.rentAmount;
+  if (editedRent !== t.rentAmount) {
+    t.rentAmount = editedRent;
+    if (t.rentReviews && t.rentReviews.length > 0) {
+      const now = today();
+      const latestEffective = [...t.rentReviews]
+        .filter((r) => r.effectiveDate <= now)
+        .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))
+        .at(-1);
+      if (latestEffective) {
+        latestEffective.newRent = editedRent;
+      }
+    }
+  }
   t.rentFrequency = str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly";
   t.depositAmount = num(fd, "depositAmount") || undefined;
+  t.depositReceivedDate = str(fd, "depositReceivedDate") || undefined;
+  t.holdingDepositAmount = num(fd, "holdingDepositAmount") || undefined;
+  t.holdingDepositPaidDate = str(fd, "holdingDepositPaidDate") || undefined;
   t.depositScheme = (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"];
   t.depositProtectedDate = str(fd, "depositProtectedDate") || undefined;
   t.howToRentGiven = fd.get("howToRentGiven") === "on";
   t.rightToRentChecked = fd.get("rightToRentChecked") === "on";
+  t.breakClauseMonths = num(fd, "breakClauseMonths") || undefined;
+  t.petsAllowed = fd.get("petsAllowed") === "on";
+  t.billsIncluded = fd.get("billsIncluded") === "on";
+  t.customClauses = str(fd, "customClauses") || undefined;
+  t.landlordSignedDate = str(fd, "landlordSignedDate") || undefined;
+  t.tenantSignedDate = str(fd, "tenantSignedDate") || undefined;
   t.notes = str(fd, "notes") || undefined;
   writeDB(db);
   refresh();
@@ -339,5 +398,160 @@ export async function sendTestEmailAction(fd: FormData) {
   const recipient = str(fd, "recipient") || db.settings.landlord.email || "";
   if (!recipient) return;
   await sendTestEmail(db, recipient);
+  refresh();
+}
+
+export async function sendMoveInPackAction(fd: FormData) {
+  const db = readDB();
+  const tenancyId = str(fd, "tenancyId");
+  if (!tenancyId) return;
+  await sendMoveInPackEmail(db, tenancyId);
+  refresh();
+}
+
+export async function renewOrReviewTenancyAction(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  const t = db.tenancies.find((x) => x.id === id);
+  if (!t) return;
+  applyTenancyRenewal(db, t, {
+    mode: (str(fd, "mode") || "renew") as "renew" | "periodic" | "section13",
+    newEndDate: str(fd, "newEndDate") || undefined,
+    newRent: num(fd, "newRent") || undefined,
+    effectiveDate: str(fd, "effectiveDate") || undefined,
+    notes: str(fd, "notes") || undefined,
+  });
+  writeDB(db);
+  refresh();
+}
+
+// ---------- Maintenance ----------
+
+export async function createMaintenanceTicket(fd: FormData) {
+  const db = readDB();
+  db.maintenanceTickets.push({
+    id: newId(),
+    propertyId: str(fd, "propertyId"),
+    tenancyId: str(fd, "tenancyId") || undefined,
+    title: str(fd, "title"),
+    description: str(fd, "description") || undefined,
+    category: (str(fd, "category") || "other") as MaintenanceCategory,
+    priority: (str(fd, "priority") || "medium") as MaintenancePriority,
+    status: "open",
+    contractorName: str(fd, "contractorName") || undefined,
+    contractorPhone: str(fd, "contractorPhone") || undefined,
+    estimatedCost: num(fd, "estimatedCost") || undefined,
+    reportedDate: str(fd, "reportedDate") || today(),
+  });
+  writeDB(db);
+  refresh();
+}
+
+export async function updateMaintenanceTicketStatus(fd: FormData) {
+  const db = readDB();
+  const ticket = db.maintenanceTickets.find((t) => t.id === str(fd, "id"));
+  if (!ticket) return;
+  const nextStatus = (str(fd, "status") || ticket.status) as MaintenanceStatus;
+  ticket.status = nextStatus;
+  const actualCost = num(fd, "actualCost");
+  if (actualCost > 0) ticket.actualCost = actualCost;
+  const contractorName = str(fd, "contractorName");
+  if (contractorName) ticket.contractorName = contractorName;
+  if (nextStatus === "resolved") {
+    ticket.resolvedDate = today();
+    if (fd.get("recordExpense") === "on" && (ticket.actualCost ?? 0) > 0 && !ticket.linkedExpenseId) {
+      const expId = newId();
+      db.expenses.push({
+        id: expId,
+        propertyId: ticket.propertyId,
+        tenancyId: ticket.tenancyId,
+        date: ticket.resolvedDate,
+        category: "repairs",
+        description: `Maintenance: ${ticket.title}`,
+        amount: ticket.actualCost!,
+        vendor: ticket.contractorName,
+        allowableForTax: true,
+      });
+      ticket.linkedExpenseId = expId;
+    }
+  }
+  writeDB(db);
+  refresh();
+}
+
+export async function deleteMaintenanceTicket(fd: FormData) {
+  const db = readDB();
+  db.maintenanceTickets = db.maintenanceTickets.filter((t) => t.id !== str(fd, "id"));
+  writeDB(db);
+  refresh();
+}
+
+// ---------- Expenses ----------
+
+export async function createExpense(fd: FormData) {
+  const db = readDB();
+  const amount = num(fd, "amount");
+  if (amount <= 0) return;
+  db.expenses.push({
+    id: newId(),
+    propertyId: str(fd, "propertyId"),
+    date: str(fd, "date") || today(),
+    category: (str(fd, "category") || "other") as ExpenseCategory,
+    description: str(fd, "description"),
+    amount,
+    vendor: str(fd, "vendor") || undefined,
+    allowableForTax: fd.get("allowableForTax") === "on",
+    receiptRef: str(fd, "receiptRef") || undefined,
+  });
+  writeDB(db);
+  refresh();
+}
+
+export async function deleteExpense(fd: FormData) {
+  const db = readDB();
+  db.expenses = db.expenses.filter((e) => e.id !== str(fd, "id"));
+  writeDB(db);
+  refresh();
+}
+
+// ---------- Inspections ----------
+
+export async function createInspection(fd: FormData) {
+  const db = readDB();
+  const roomLines = str(fd, "roomsText")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const rooms: InspectionRoom[] = roomLines.map((line) => {
+    const [room, condRaw, ...rest] = line.split("|").map((s) => s.trim());
+    const cond = (["excellent", "good", "fair", "poor"].includes((condRaw ?? "").toLowerCase())
+      ? condRaw.toLowerCase()
+      : "good") as RoomCondition;
+    return { room: room || "Room", condition: cond, notes: rest.join(" | ") || undefined };
+  });
+
+  db.inspections.push({
+    id: newId(),
+    propertyId: str(fd, "propertyId"),
+    tenancyId: str(fd, "tenancyId") || undefined,
+    type: (str(fd, "type") || "check_in") as InspectionType,
+    date: str(fd, "date") || today(),
+    inspector: str(fd, "inspector") || undefined,
+    gasMeter: str(fd, "gasMeter") || undefined,
+    electricMeter: str(fd, "electricMeter") || undefined,
+    waterMeter: str(fd, "waterMeter") || undefined,
+    keysHandedOver: str(fd, "keysHandedOver") || undefined,
+    rooms,
+    overallNotes: str(fd, "overallNotes") || undefined,
+    createdAt: today(),
+  });
+  writeDB(db);
+  refresh();
+}
+
+export async function deleteInspection(fd: FormData) {
+  const db = readDB();
+  db.inspections = db.inspections.filter((i) => i.id !== str(fd, "id"));
+  writeDB(db);
   refresh();
 }

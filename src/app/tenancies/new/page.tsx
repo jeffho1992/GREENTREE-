@@ -80,9 +80,14 @@ export default async function NewTenancyPage({ searchParams }: { searchParams: P
           </Field>
         </div>
 
-        <Field label={t.tenancy.depositProtectedDate}>
-          <TextInput name="depositProtectedDate" type="date" />
-        </Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Deposit Received Date (30-day statutory clock)">
+            <TextInput name="depositReceivedDate" type="date" />
+          </Field>
+          <Field label={t.tenancy.depositProtectedDate}>
+            <TextInput name="depositProtectedDate" type="date" />
+          </Field>
+        </div>
 
         <Checkbox name="howToRentGiven" label={t.tenancy.howToRentGiven} />
         <Checkbox name="rightToRentChecked" label={t.tenancy.rightToRentChecked} />
