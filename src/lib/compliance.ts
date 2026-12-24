@@ -13,9 +13,16 @@ export interface ComplianceItem {
 
 const EXPIRY_WARN_DAYS = 60;
 
-function latestDoc(docs: DocumentRec[], type: DocType, tenancyId?: string): DocumentRec | undefined {
+function latestDoc(
+  docs: DocumentRec[],
+  type: DocType,
+  tenancyId?: string,
+  strictTenancy = false
+): DocumentRec | undefined {
   const cands = docs.filter(
-    (d) => d.type === type && (tenancyId === undefined || d.tenancyId === tenancyId || d.tenancyId === undefined)
+    (d) =>
+      d.type === type &&
+      (tenancyId === undefined || d.tenancyId === tenancyId || (!strictTenancy && d.tenancyId === undefined))
   );
   return cands.sort((a, b) => (b.expiryDate ?? b.issueDate ?? "").localeCompare(a.expiryDate ?? a.issueDate ?? ""))[0];
 }
@@ -59,7 +66,7 @@ export function complianceFor(db: DB, property: Property, tenancy: Tenancy | und
     items.push({
       key: "depositInfo",
       label: c.depositInfo,
-      status: !hasDeposit ? "na" : docStatus(latestDoc(docs, "deposit_prescribed_info", tid)).status,
+      status: !hasDeposit ? "na" : docStatus(latestDoc(docs, "deposit_prescribed_info", tid, true)).status,
     });
     items.push({
       key: "howToRent",
