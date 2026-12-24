@@ -77,12 +77,42 @@ export default async function EditTenancyPage({ params }: { params: Promise<{ id
           </Field>
         </div>
 
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Holding Deposit (£, 1-week cap)">
+            <TextInput name="holdingDepositAmount" type="number" step="0.01" min={0} defaultValue={ten.holdingDepositAmount ?? ""} />
+          </Field>
+          <Field label="Holding Deposit Paid Date">
+            <TextInput name="holdingDepositPaidDate" type="date" defaultValue={ten.holdingDepositPaidDate ?? ""} />
+          </Field>
+        </div>
+
         <Field label={t.tenancy.depositProtectedDate}>
           <TextInput name="depositProtectedDate" type="date" defaultValue={ten.depositProtectedDate ?? ""} />
         </Field>
 
         <Checkbox name="howToRentGiven" label={t.tenancy.howToRentGiven} defaultChecked={ten.howToRentGiven} />
         <Checkbox name="rightToRentChecked" label={t.tenancy.rightToRentChecked} defaultChecked={ten.rightToRentChecked} />
+
+        <div className="grid grid-cols-3 gap-4">
+          <Field label="Break Clause (months)">
+            <TextInput name="breakClauseMonths" type="number" min={0} defaultValue={ten.breakClauseMonths ?? ""} />
+          </Field>
+          <Field label="Landlord Signed">
+            <TextInput name="landlordSignedDate" type="date" defaultValue={ten.landlordSignedDate ?? ""} />
+          </Field>
+          <Field label="Tenant Signed">
+            <TextInput name="tenantSignedDate" type="date" defaultValue={ten.tenantSignedDate ?? ""} />
+          </Field>
+        </div>
+
+        <div className="flex flex-wrap gap-4">
+          <Checkbox name="petsAllowed" label="Pets permitted" defaultChecked={ten.petsAllowed} />
+          <Checkbox name="billsIncluded" label="Utilities / bills included" defaultChecked={ten.billsIncluded} />
+        </div>
+
+        <Field label="AST Custom Clauses (printed in Tenancy Agreement PDF)">
+          <TextArea name="customClauses" defaultValue={ten.customClauses ?? ""} />
+        </Field>
 
         <Field label={t.common.notes}>
           <TextArea name="notes" defaultValue={ten.notes ?? ""} />

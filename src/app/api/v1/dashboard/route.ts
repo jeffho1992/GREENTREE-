@@ -9,6 +9,7 @@ import {
 } from "@/lib/db";
 import { locales } from "@/lib/i18n";
 import { paymentStatus } from "@/lib/rent";
+import { checkDepositCompliance, computeTaxYearSummary, currentUkTaxYearStart } from "@/lib/uk";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,22 @@ export function GET(req: Request) {
     })
     .filter((x) => x.badCount > 0);
 
+  const openMaintenance = db.maintenanceTickets
+    .filter((m) => m.status !== "resolved")
+    .sort((a, b) => b.reportedDate.localeCompare(a.reportedDate))
+    .map((m) => ({ ...m, propertyName: getProperty(db, m.propertyId)?.name ?? "—" }));
+
+  const depositWarnings = activeTenancies
+    .map((ten) => ({ ten, check: checkDepositCompliance(ten) }))
+    .filter(({ check }) => check.holdingDepositExceedsCap || check.securityDepositExceedsCap || check.protectionOverdue)
+    .map(({ ten, check }) => ({
+      tenancyId: ten.id,
+      propertyName: getProperty(db, ten.propertyId)?.name ?? "—",
+      ...check,
+    }));
+
+  const taxSummary = computeTaxYearSummary(db, currentUkTaxYearStart());
+
   return apiJson({
     stats: {
       totalProperties: db.properties.length,
@@ -76,10 +93,16 @@ export function GET(req: Request) {
       overdueAmount: Number(overdueAmount.toFixed(2)),
       expiringDocsCount: expiringDocs.length,
       complianceIssuesCount: complianceIssues.reduce((s, x) => s + x.badCount, 0),
+      openMaintenanceCount: openMaintenance.length,
+      depositWarningsCount: depositWarnings.length,
+      taxYearNetProfit: taxSummary.netTaxableProfit,
     },
     overdueRent: overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 15),
     dueSoonRent: dueSoon.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 15),
     expiringDocs: expiringDocs.slice(0, 15),
     complianceIssues,
+    openMaintenance: openMaintenance.slice(0, 10),
+    depositWarnings,
+    taxSummary,
   });
 }

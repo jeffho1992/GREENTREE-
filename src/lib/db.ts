@@ -52,6 +52,9 @@ const EMPTY: DB = {
   rentPayments: [],
   settings: DEFAULT_SETTINGS,
   reminderLogs: [],
+  maintenanceTickets: [],
+  expenses: [],
+  inspections: [],
 };
 
 export function normalizeTenancyStatus(t: Tenancy, refDate = today()): Tenancy {
@@ -81,6 +84,9 @@ export function readDB(): DB {
       rentPayments: parsed.rentPayments ?? [],
       settings,
       reminderLogs: parsed.reminderLogs ?? [],
+      maintenanceTickets: parsed.maintenanceTickets ?? [],
+      expenses: parsed.expenses ?? [],
+      inspections: parsed.inspections ?? [],
     };
   } catch {
     return {
@@ -91,6 +97,9 @@ export function readDB(): DB {
       documents: [],
       rentPayments: [],
       reminderLogs: [],
+      maintenanceTickets: [],
+      expenses: [],
+      inspections: [],
       settings: {
         landlord: { ...DEFAULT_SETTINGS.landlord },
         smtp: { ...DEFAULT_SETTINGS.smtp },

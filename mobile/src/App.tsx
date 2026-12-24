@@ -256,7 +256,42 @@ export default function App() {
                   {dash.stats.overdueCount > 0 ? fmtGBP(dash.stats.overdueAmount) : "£0.00"}
                 </div>
               </div>
+              <div className="kpi">
+                <div className="kpi-label">Open Repairs</div>
+                <div className={`kpi-value ${(dash.stats.openMaintenanceCount ?? 0) > 0 ? "alert" : ""}`}>
+                  {dash.stats.openMaintenanceCount ?? 0}
+                </div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-label">UK Tax Net</div>
+                <div className="kpi-value">{fmtGBP(dash.stats.taxYearNetProfit ?? 0)}</div>
+              </div>
             </div>
+
+            {(dash.openMaintenance?.length ?? 0) > 0 && (
+              <div className="card">
+                <div className="card-title">Maintenance Tickets ({dash.openMaintenance!.length})</div>
+                {dash.openMaintenance!.map((m) => (
+                  <div className="row" key={m.id}>
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{m.title}</div>
+                      <div className="muted">
+                        {m.propertyName} · {m.priority} · {m.reportedDate}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        void client.resolveMaintenance(m.id).then(() => loadTab(tab));
+                      }}
+                    >
+                      Resolve
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="card">
               <div className="card-title">{t.overdueRent}</div>
@@ -478,6 +513,14 @@ export default function App() {
                   >
                     📊 {t.statementPdf}
                   </a>
+                  <a
+                    className="btn btn-outline"
+                    href={client.pdfUrl("section13", { tenancyId: selectedTenancyId })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    📑 Section 13 Notice PDF
+                  </a>
                 </>
               )}
               <a
@@ -487,6 +530,14 @@ export default function App() {
                 rel="noopener noreferrer"
               >
                 🏢 {t.portfolioPdf}
+              </a>
+              <a
+                className="btn btn-outline"
+                href={client.pdfUrl("tax-summary", { format: "pdf" })}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                💷 UK Tax Summary PDF
               </a>
             </div>
 

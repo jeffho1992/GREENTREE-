@@ -1,14 +1,19 @@
+import fs from "node:fs";
+import path from "node:path";
 import nodemailer from "nodemailer";
 import {
   daysUntil,
   fmtGBP,
+  formatAddress,
   getProperty,
   getTenant,
+  getUploadDir,
   newId,
   outstandingAmount,
   today,
   writeDB,
 } from "./db";
+import { generateTenancyAgreementPdf } from "./pdf";
 import { locales } from "./i18n";
 import { paymentStatus } from "./rent";
 import type { AppSettings, DB, ReminderLog, ReminderType, SmtpSettings } from "./types";
@@ -179,7 +184,14 @@ export function getPendingReminders(db: DB, refDate = today()): ReminderCandidat
 
 export async function sendSmtpMail(
   settings: AppSettings,
-  opts: { to: string; cc?: string; subject: string; text: string; html: string }
+  opts: {
+    to: string;
+    cc?: string;
+    subject: string;
+    text: string;
+    html: string;
+    attachments?: Array<{ filename: string; content: Buffer | Uint8Array; contentType?: string }>;
+  }
 ): Promise<void> {
   const cfg = resolveSmtpConfig(settings);
   if (!cfg.host || !cfg.from) {
@@ -198,6 +210,11 @@ export async function sendSmtpMail(
     subject: opts.subject,
     text: opts.text,
     html: opts.html,
+    attachments: opts.attachments?.map((a) => ({
+      filename: a.filename,
+      content: Buffer.from(a.content),
+      contentType: a.contentType,
+    })),
   });
 }
 
@@ -285,6 +302,91 @@ export async function sendTestEmail(db: DB, recipient: string): Promise<Reminder
     const log: ReminderLog = {
       id: newId(),
       type: "test",
+      recipient,
+      subject,
+      status: "failed",
+      error: err instanceof Error ? err.message : String(err),
+      sentAt: now,
+    };
+    appendLog(db, log);
+    return log;
+  }
+}
+
+export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<ReminderLog> {
+  const now = new Date().toISOString();
+  const tenancy = db.tenancies.find((t) => t.id === tenancyId);
+  if (!tenancy) throw new Error("Tenancy not found");
+  const property = getProperty(db, tenancy.propertyId);
+  if (!property) throw new Error("Property not found");
+  const tenants = tenancy.tenantIds.map((id) => getTenant(db, id)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const emails = tenants.map((t) => t.email).filter((e): e is string => Boolean(e));
+  const recipient = emails.join(", ");
+  const subject = `[GreenTree] Move-in Compliance Pack — ${property.name}`;
+
+  if (!recipient) {
+    const log: ReminderLog = {
+      id: newId(),
+      type: "move_in_pack",
+      refId: tenancy.id,
+      recipient: "(missing tenant email)",
+      subject,
+      status: "failed",
+      error: "No tenant email address on record.",
+      sentAt: now,
+    };
+    appendLog(db, log);
+    return log;
+  }
+
+  const astBytes = await generateTenancyAgreementPdf(db, tenancy.id);
+  const attachments: Array<{ filename: string; content: Buffer | Uint8Array; contentType?: string }> = [
+    { filename: `tenancy-agreement-${tenancy.id.slice(0, 8)}.pdf`, content: astBytes, contentType: "application/pdf" },
+  ];
+
+  const packTypes = new Set(["gas_safety", "epc", "eicr", "how_to_rent", "deposit_certificate", "deposit_prescribed_info"]);
+  const uploadDir = getUploadDir();
+  const attachedNames: string[] = ["Tenancy Agreement (AST PDF)"];
+  for (const doc of db.documents) {
+    if (doc.propertyId !== property.id) continue;
+    if (doc.tenancyId && doc.tenancyId !== tenancy.id) continue;
+    if (!packTypes.has(doc.type) || !doc.fileName) continue;
+    const fp = path.join(uploadDir, path.basename(doc.fileName));
+    if (fs.existsSync(fp)) {
+      attachments.push({ filename: doc.fileName, content: fs.readFileSync(fp) });
+      attachedNames.push(`${doc.name} (${doc.type})`);
+    }
+  }
+
+  const text = `Hello ${tenants.map((t) => t.name).join(" & ")},\n\nWelcome to ${property.name} (${formatAddress(property)}).\nAttached is your Move-in Compliance Pack including:\n- ${attachedNames.join("\n- ")}\n\nTenancy Start: ${tenancy.startDate}\nRent: ${fmtGBP(tenancy.rentAmount)} (${tenancy.rentFrequency})\nDeposit Scheme: ${tenancy.depositScheme}\n\nBest regards,\n${db.settings.landlord.name || "GreenTree Properties"}`;
+  const html = `<p>Hello <strong>${tenants.map((t) => t.name).join(" &amp; ")}</strong>,</p><p>Welcome to <strong>${property.name}</strong> (${formatAddress(property)}).</p><p>Attached is your Move-in Compliance Pack:</p><ul>${attachedNames.map((n) => `<li>${n}</li>`).join("")}</ul><p>Tenancy Start: ${tenancy.startDate} | Rent: ${fmtGBP(tenancy.rentAmount)} (${tenancy.rentFrequency}) | Deposit Scheme: ${tenancy.depositScheme}</p>`;
+
+  try {
+    await sendSmtpMail(db.settings, {
+      to: recipient,
+      cc: db.settings.reminders.ccLandlord && db.settings.landlord.email ? db.settings.landlord.email : undefined,
+      subject,
+      text,
+      html,
+      attachments,
+    });
+    tenancy.moveInPackSentAt = now;
+    const log: ReminderLog = {
+      id: newId(),
+      type: "move_in_pack",
+      refId: tenancy.id,
+      recipient,
+      subject,
+      status: "sent",
+      sentAt: now,
+    };
+    appendLog(db, log);
+    return log;
+  } catch (err) {
+    const log: ReminderLog = {
+      id: newId(),
+      type: "move_in_pack",
+      refId: tenancy.id,
       recipient,
       subject,
       status: "failed",
