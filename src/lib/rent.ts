@@ -50,6 +50,11 @@ export function applyTenancyRenewal(
 ) {
   const refDate = opts.refDate || today();
   const effectiveDate = opts.effectiveDate || refDate;
+
+  // Sync headline rentAmount with any previously-scheduled review that is now effective
+  const currentEffective = effectiveRentForDate(tenancy, refDate);
+  tenancy.rentAmount = currentEffective;
+
   const prevRent = effectiveRentForDate(tenancy, effectiveDate);
   const nextRent = opts.newRent && opts.newRent > 0 ? Number(opts.newRent) : prevRent;
 
@@ -74,34 +79,46 @@ export function applyTenancyRenewal(
       notes: opts.notes?.trim() || undefined,
     });
 
-    // Only update current headline rentAmount when effective immediately (not future-dated)
-    if (effectiveDate <= refDate) {
-      tenancy.rentAmount = nextRent;
-    }
+    // Recompute current headline rentAmount as of refDate
+    tenancy.rentAmount = effectiveRentForDate(tenancy, refDate);
 
-    // Update unpaid AND partially-paid installments from effectiveDate onwards
+    // Reprice unpaid & partially-paid installments using effectiveRentForDate so later reviews stay intact
     for (const p of db.rentPayments) {
       if (p.tenancyId !== tenancy.id || p.dueDate < effectiveDate) continue;
       const isFullyPaid = Boolean(p.paidDate) && (p.paidAmount ?? p.amount) >= p.amount;
       if (!isFullyPaid) {
-        p.amount = nextRent;
+        p.amount = effectiveRentForDate(tenancy, p.dueDate);
       }
     }
   }
 
   if (opts.mode === "renew" || opts.mode === "periodic") {
-    const existing = db.rentPayments
-      .filter((p) => p.tenancyId === tenancy.id)
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-    const last = existing[existing.length - 1];
-    const startFrom = !last
-      ? tenancy.startDate
-      : tenancy.rentFrequency === "monthly"
-        ? addMonths(last.dueDate, 1)
-        : addDays(last.dueDate, 7);
-    const extra = generateSchedule(tenancy, startFrom, 12).filter(
-      (s) => !existing.some((e) => e.dueDate === s.dueDate)
-    );
-    db.rentPayments.push(...extra);
+    const existing = db.rentPayments.filter((p) => p.tenancyId === tenancy.id);
+    const existingDates = new Set(existing.map((p) => p.dueDate));
+    const lastDue = existing.map((p) => p.dueDate).sort().at(-1);
+    const isMonthly = tenancy.rentFrequency === "monthly";
+    const upcomingTarget = isMonthly ? 12 : 26;
+
+    // Anchor from tenancy.startDate so month-end dates never drift across short months
+    let upcomingAdded = 0;
+    const maxIterations = 600;
+    for (let i = 0; i < maxIterations; i++) {
+      const due = isMonthly ? addMonths(tenancy.startDate, i) : addDays(tenancy.startDate, i * 7);
+      if (tenancy.endDate && due > tenancy.endDate) break;
+      if (lastDue && due <= lastDue) continue;
+      if (!existingDates.has(due)) {
+        db.rentPayments.push({
+          id: newId(),
+          tenancyId: tenancy.id,
+          dueDate: due,
+          amount: effectiveRentForDate(tenancy, due),
+        });
+        existingDates.add(due);
+      }
+      if (due >= refDate) {
+        upcomingAdded++;
+        if (upcomingAdded >= upcomingTarget) break;
+      }
+    }
   }
 }

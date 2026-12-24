@@ -11,7 +11,7 @@ import {
   unmarkRentPaid,
 } from "@/lib/actions";
 import { fmtGBP, getProperty, getTenant, paymentsForTenancy, readDB, today } from "@/lib/db";
-import { paymentStatus } from "@/lib/rent";
+import { effectiveRentForDate, paymentStatus } from "@/lib/rent";
 import { checkDepositCompliance, checkNoticeReadiness } from "@/lib/uk";
 import { getT } from "@/lib/i18n";
 
@@ -39,7 +39,7 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
         <div>
           <h1 className="text-2xl font-bold">{prop?.name ?? "?"}</h1>
           <p className="text-sm text-zinc-500">
-            {ten.startDate} → {ten.endDate ?? "…"} · {fmtGBP(ten.rentAmount)}/
+            {ten.startDate} → {ten.endDate ?? "…"} · {fmtGBP(effectiveRentForDate(ten, today()))}/
             {ten.rentFrequency === "monthly" ? t.tenancy.monthly : t.tenancy.weekly} ·{" "}
             {ten.tenantIds.map((tid) => getTenant(db, tid)?.name ?? "?").join(", ") || "—"}
           </p>
@@ -224,7 +224,7 @@ export default async function TenancyDetail({ params }: { params: Promise<{ id: 
                   <option value="periodic">Convert to Periodic</option>
                   <option value="section13">Section 13 Rent Review</option>
                 </SelectInput>
-                <TextInput name="newRent" type="number" step="0.01" defaultValue={ten.rentAmount} placeholder="New rent (£)" />
+                <TextInput name="newRent" type="number" step="0.01" defaultValue={effectiveRentForDate(ten, today())} placeholder="New rent (£)" />
                 <TextInput name="effectiveDate" type="date" defaultValue={today()} />
                 <TextInput name="newEndDate" type="date" defaultValue={ten.endDate ?? ""} placeholder="New end date" />
                 <div className="col-span-2 flex flex-wrap items-center gap-2">

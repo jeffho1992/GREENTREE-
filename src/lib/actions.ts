@@ -205,7 +205,20 @@ export async function updateTenancy(fd: FormData) {
   t.tenantIds = fd.getAll("tenantIds").map(String);
   t.startDate = str(fd, "startDate") || t.startDate;
   t.endDate = str(fd, "endDate") || undefined;
-  t.rentAmount = num(fd, "rentAmount") || t.rentAmount;
+  const editedRent = num(fd, "rentAmount") || t.rentAmount;
+  if (editedRent !== t.rentAmount) {
+    t.rentAmount = editedRent;
+    if (t.rentReviews && t.rentReviews.length > 0) {
+      const now = today();
+      const latestEffective = [...t.rentReviews]
+        .filter((r) => r.effectiveDate <= now)
+        .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))
+        .at(-1);
+      if (latestEffective) {
+        latestEffective.newRent = editedRent;
+      }
+    }
+  }
   t.rentFrequency = str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly";
   t.depositAmount = num(fd, "depositAmount") || undefined;
   t.depositReceivedDate = str(fd, "depositReceivedDate") || undefined;
