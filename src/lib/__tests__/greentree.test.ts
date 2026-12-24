@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, normalizeTenancyStatus, outstandingAmount } from "@/lib/db";
-import { paymentStatus, generateSchedule } from "@/lib/rent";
+import { applyTenancyRenewal, paymentStatus, generateSchedule } from "@/lib/rent";
 import { complianceFor, countBadItems } from "@/lib/compliance";
 import { locales } from "@/lib/i18n";
 import {
@@ -302,5 +302,51 @@ describe("OpenRent UK statutory rules, Finance/Tax & new PDFs", () => {
 
     const inspPdf = await generateInspectionReportPdf(db, "insp-1");
     expect(Buffer.from(inspPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+  });
+
+  it("neutralizes spreadsheet formulas in CSV, flags unprotected deposits, and handles renewal schedules", () => {
+    const db = makeSampleDB();
+    db.expenses.push({
+      id: "exp-formula",
+      propertyId: "prop-1",
+      date: "2026-07-01",
+      category: "other",
+      description: "=SUM(A1:A2)",
+      amount: 10,
+      allowableForTax: true,
+    });
+    const csv = generateTaxSummaryCsv(db, 2026);
+    expect(csv).toContain("'=SUM(A1:A2)");
+
+    const unprotected = {
+      ...db.tenancies[0],
+      depositScheme: "none" as const,
+      depositReceivedDate: "2025-12-01",
+      depositProtectedDate: undefined,
+    };
+    const depCheck = checkDepositCompliance(unprotected, "2026-01-05");
+    expect(depCheck.protectionDeadline).toBe("2025-12-31");
+    expect(depCheck.protectionOverdue).toBe(true);
+
+    const tcy = db.tenancies[0];
+    db.rentPayments.push({
+      id: "rp-partial-future",
+      tenancyId: tcy.id,
+      dueDate: "2027-02-01",
+      amount: 1200,
+      paidDate: "2027-01-10",
+      paidAmount: 400,
+    });
+    applyTenancyRenewal(db, tcy, {
+      mode: "renew",
+      newEndDate: "2027-12-31",
+      newRent: 1350,
+      effectiveDate: "2027-02-01",
+      refDate: "2026-12-24",
+    });
+    expect(tcy.rentAmount).toBe(1200);
+    const partial = db.rentPayments.find((p) => p.id === "rp-partial-future");
+    expect(partial?.amount).toBe(1350);
+    expect(db.rentPayments.some((p) => p.dueDate === "2027-03-01" && p.amount === 1350)).toBe(true);
   });
 });
