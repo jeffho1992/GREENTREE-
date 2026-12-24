@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Dict } from "@/lib/i18n";
 import type { Property } from "@/lib/types";
 import { Checkbox, Field, PrimaryButton, SelectInput, TextArea, TextInput } from "./ui";
@@ -54,9 +55,9 @@ export default function PropertyForm({
       </Field>
       <div className="flex gap-3">
         <PrimaryButton>{t.common.save}</PrimaryButton>
-        <a href={cancelHref} className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
+        <Link href={cancelHref} className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
           {t.common.cancel}
-        </a>
+        </Link>
       </div>
     </form>
   );

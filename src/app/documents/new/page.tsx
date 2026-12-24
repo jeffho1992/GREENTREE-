@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createDocument } from "@/lib/actions";
 import { readDB } from "@/lib/db";
@@ -78,9 +79,9 @@ export default async function NewDocumentPage({ searchParams }: { searchParams: 
         </Field>
         <div className="flex gap-3">
           <PrimaryButton>{t.common.save}</PrimaryButton>
-          <a href="/documents" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
+          <Link href="/documents" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
             {t.common.cancel}
-          </a>
+          </Link>
         </div>
       </form>
     </div>

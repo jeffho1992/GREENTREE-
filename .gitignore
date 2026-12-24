@@ -42,3 +42,11 @@ next-env.d.ts
 
 # local data store
 data/
+
+# mobile app build outputs
+mobile/node_modules/
+mobile/dist/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/android/local.properties

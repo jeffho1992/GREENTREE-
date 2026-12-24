@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Badge, Card, Table } from "@/components/ui";
-import { activeTenancyForProperty, daysUntil, fmtGBP, getProperty, readDB } from "@/lib/db";
+import { activeTenancyForProperty, daysUntil, fmtGBP, getProperty, outstandingAmount, readDB } from "@/lib/db";
 import { complianceFor, countBadItems } from "@/lib/compliance";
 import { paymentStatus } from "@/lib/rent";
 import { getT } from "@/lib/i18n";
@@ -53,21 +53,29 @@ export default async function Dashboard() {
     return prop?.name ?? "—";
   };
 
+  const overdueAmount = overdue.reduce((s, x) => s + outstandingAmount(x.p), 0);
+
   const stats = [
     { label: t.dash.totalProperties, value: String(db.properties.length) },
     { label: t.dash.activeTenancies, value: String(activeTenancies.length) },
     { label: t.dash.monthlyRent, value: fmtGBP(monthlyRent + weeklyRentAsMonthly) },
-    { label: t.dash.overdueRent, value: String(overdue.length), alert: overdue.length > 0 },
+    {
+      label: t.dash.overdueRent,
+      value: overdue.length > 0 ? `${overdue.length} (${fmtGBP(overdueAmount)})` : "0",
+      alert: overdue.length > 0,
+    },
   ];
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">{t.dash.title}</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link href="/properties/new" className="rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white hover:bg-green-800">{t.dash.addProperty}</Link>
           <Link href="/tenants/new" className="rounded-md border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">{t.dash.addTenant}</Link>
           <Link href="/tenancies/new" className="rounded-md border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">{t.dash.addTenancy}</Link>
+          <Link href="/reports" className="rounded-md border border-green-700 px-3 py-2 text-sm font-medium text-green-800 hover:bg-green-50 dark:border-green-500 dark:text-green-400">{t.nav.reports}</Link>
+          <Link href="/reminders" className="rounded-md border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">{t.nav.reminders}</Link>
         </div>
       </div>
 

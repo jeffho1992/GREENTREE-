@@ -1,0 +1,8 @@
+{
+  "name": "GreenTree Property Management",
+  "short_name": "GreenTree PMS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8f7",
+  "theme_color": "#15803d"
+}

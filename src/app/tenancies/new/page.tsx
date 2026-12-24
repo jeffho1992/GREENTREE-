@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createTenancy } from "@/lib/actions";
 import { readDB, today } from "@/lib/db";
@@ -93,9 +94,9 @@ export default async function NewTenancyPage({ searchParams }: { searchParams: P
         <p className="text-xs text-zinc-500">{t.tenancy.scheduleNote}</p>
         <div className="flex gap-3">
           <PrimaryButton>{t.common.save}</PrimaryButton>
-          <a href="/tenancies" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
+          <Link href="/tenancies" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
             {t.common.cancel}
-          </a>
+          </Link>
         </div>
       </form>
     </div>

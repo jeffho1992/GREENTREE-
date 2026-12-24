@@ -5,8 +5,9 @@ import path from "node:path";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { addDays, addMonths, newId, paymentsForTenancy, readDB, today, UPLOAD_DIR, writeDB } from "./db";
+import { addDays, addMonths, getUploadDir, newId, paymentsForTenancy, readDB, today, writeDB } from "./db";
 import { generateSchedule } from "./rent";
+import { runDueReminders, sendTestEmail } from "./reminders";
 import type { DB, DocType, Tenancy } from "./types";
 import type { Locale } from "./i18n";
 
@@ -159,6 +160,27 @@ export async function createTenancy(fd: FormData) {
   redirect(`/tenancies/${id}`);
 }
 
+export async function updateTenancy(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  const t = db.tenancies.find((x) => x.id === id);
+  if (!t) return;
+  t.tenantIds = fd.getAll("tenantIds").map(String);
+  t.startDate = str(fd, "startDate") || t.startDate;
+  t.endDate = str(fd, "endDate") || undefined;
+  t.rentAmount = num(fd, "rentAmount") || t.rentAmount;
+  t.rentFrequency = str(fd, "rentFrequency") === "weekly" ? "weekly" : "monthly";
+  t.depositAmount = num(fd, "depositAmount") || undefined;
+  t.depositScheme = (str(fd, "depositScheme") || "none") as Tenancy["depositScheme"];
+  t.depositProtectedDate = str(fd, "depositProtectedDate") || undefined;
+  t.howToRentGiven = fd.get("howToRentGiven") === "on";
+  t.rightToRentChecked = fd.get("rightToRentChecked") === "on";
+  t.notes = str(fd, "notes") || undefined;
+  writeDB(db);
+  refresh();
+  redirect(`/tenancies/${t.id}`);
+}
+
 export async function endTenancy(fd: FormData) {
   const db = readDB();
   const t = db.tenancies.find((x) => x.id === str(fd, "id"));
@@ -219,7 +241,7 @@ function deleteUpload(fileName?: string) {
   if (!fileName) return;
   const safe = path.basename(fileName);
   try {
-    fs.unlinkSync(path.join(UPLOAD_DIR, safe));
+    fs.unlinkSync(path.join(getUploadDir(), safe));
   } catch {
     // already gone
   }
@@ -230,11 +252,12 @@ export async function createDocument(fd: FormData) {
   let fileName: string | undefined;
   const file = fd.get("file");
   if (file instanceof File && file.size > 0) {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    const uploadDir = getUploadDir();
+    fs.mkdirSync(uploadDir, { recursive: true });
     const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
     fileName = `${newId()}-${safe}`;
     const buf = Buffer.from(await file.arrayBuffer());
-    fs.writeFileSync(path.join(UPLOAD_DIR, fileName), buf);
+    fs.writeFileSync(path.join(uploadDir, fileName), buf);
   }
   db.documents.push({
     id: newId(),
@@ -260,5 +283,61 @@ export async function deleteDocument(fd: FormData) {
   if (doc) deleteUpload(doc.fileName);
   db.documents = db.documents.filter((d) => d.id !== id);
   writeDB(db);
+  refresh();
+}
+
+// ---------- Settings & Reminders ----------
+
+export async function updateSettings(fd: FormData) {
+  const db = readDB();
+  db.settings.landlord = {
+    name: str(fd, "landlordName") || "GreenTree Properties",
+    company: str(fd, "company") || "",
+    address: str(fd, "address") || "",
+    email: str(fd, "email") || "",
+    phone: str(fd, "phone") || "",
+    bankDetails: str(fd, "bankDetails") || "",
+  };
+  const newPass = str(fd, "smtpPass");
+  db.settings.smtp = {
+    host: str(fd, "smtpHost"),
+    port: num(fd, "smtpPort") || 587,
+    secure: fd.get("smtpSecure") === "on",
+    user: str(fd, "smtpUser"),
+    pass: newPass === "" ? db.settings.smtp.pass : newPass,
+    from: str(fd, "smtpFrom"),
+  };
+  db.settings.reminders = {
+    enabled: fd.get("remindersEnabled") === "on",
+    rentDueDaysBefore: Math.max(0, num(fd, "rentDueDaysBefore") || 5),
+    rentOverdueEnabled: fd.get("rentOverdueEnabled") === "on",
+    docExpiryDaysBefore: Math.max(1, num(fd, "docExpiryDaysBefore") || 60),
+    ccLandlord: fd.get("ccLandlord") === "on",
+  };
+  db.settings.apiKey = str(fd, "apiKey");
+  writeDB(db);
+  refresh();
+  redirect("/settings?saved=1");
+}
+
+export async function sendAllRemindersAction() {
+  const db = readDB();
+  await runDueReminders(db, { force: false });
+  refresh();
+}
+
+export async function sendSingleReminderAction(fd: FormData) {
+  const db = readDB();
+  const id = str(fd, "id");
+  if (!id) return;
+  await runDueReminders(db, { force: true, ids: [id] });
+  refresh();
+}
+
+export async function sendTestEmailAction(fd: FormData) {
+  const db = readDB();
+  const recipient = str(fd, "recipient") || db.settings.landlord.email || "";
+  if (!recipient) return;
+  await sendTestEmail(db, recipient);
   refresh();
 }

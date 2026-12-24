@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { UPLOAD_DIR } from "@/lib/db";
+import { getUploadDir } from "@/lib/db";
 
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -15,7 +15,7 @@ const MIME: Record<string, string> = {
 export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params;
   const safe = path.basename(name); // prevent path traversal
-  const filePath = path.join(UPLOAD_DIR, safe);
+  const filePath = path.join(getUploadDir(), safe);
   if (!fs.existsSync(filePath)) {
     return new Response("Not found", { status: 404 });
   }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Dict } from "@/lib/i18n";
 import type { Tenant } from "@/lib/types";
 import { Field, PrimaryButton, TextArea, TextInput } from "./ui";
@@ -30,9 +31,9 @@ export default function TenantForm({
       </Field>
       <div className="flex gap-3">
         <PrimaryButton>{t.common.save}</PrimaryButton>
-        <a href="/tenants" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
+        <Link href="/tenants" className="rounded-md border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
           {t.common.cancel}
-        </a>
+        </Link>
       </div>
     </form>
   );

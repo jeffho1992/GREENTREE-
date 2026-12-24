@@ -1,5 +1,5 @@
 import type { DB, DocumentRec, DocType, Property, Tenancy } from "./types";
-import { daysUntil, today } from "./db";
+import { daysUntil } from "./db";
 import type { Dict } from "./i18n";
 
 export type ComplianceStatus = "ok" | "expiring" | "expired" | "missing" | "na";
