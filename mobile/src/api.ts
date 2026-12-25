@@ -209,8 +209,21 @@ export class GreenTreeClient {
     });
   }
 
+  analytics() {
+    return this.request<AnalyticsRes>("/api/v1/analytics");
+  }
+
   pdfUrl(
-    kind: "tenancy-agreement" | "rent-statement" | "portfolio-summary" | "section13" | "tax-summary" | "inspection",
+    kind:
+      | "tenancy-agreement"
+      | "rent-statement"
+      | "portfolio-summary"
+      | "section13"
+      | "tax-summary"
+      | "inspection"
+      | "finance-report"
+      | "data-report"
+      | "data-export",
     params?: Record<string, string>
   ): string {
     const qs = new URLSearchParams(params ?? {});
@@ -368,4 +381,37 @@ export interface RemindersRes {
   remindersEnabled: boolean;
   pending: ReminderCandidateItem[];
   logs: ReminderLogItem[];
+}
+
+export interface AnalyticsRes {
+  financeReport: {
+    from: string;
+    to: string;
+    totals: {
+      rentBilled: number;
+      rentCollected: number;
+      collectionRatePct: number;
+      arrears: number;
+      expenses: number;
+      netCashflow: number;
+    };
+  };
+  dataReport: {
+    asOf: string;
+    portfolio: {
+      occupancyRatePct: number;
+      occupiedProperties: number;
+      totalProperties: number;
+      monthlyRentRoll: number;
+    };
+    compliance: {
+      complianceScorePct: number;
+      expiredDocs: number;
+      expiringDocs60d: number;
+    };
+    rentHealth: {
+      totalOutstanding: number;
+      collectionRatePct: number;
+    };
+  };
 }

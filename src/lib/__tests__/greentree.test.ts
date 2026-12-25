@@ -4,6 +4,8 @@ import { applyTenancyRenewal, paymentStatus, generateSchedule } from "@/lib/rent
 import { complianceFor, countBadItems } from "@/lib/compliance";
 import { locales } from "@/lib/i18n";
 import {
+  generateDataReportPdf,
+  generateFinanceReportPdf,
   generateInspectionReportPdf,
   generatePortfolioSummaryPdf,
   generateRentStatementPdf,
@@ -13,6 +15,13 @@ import {
   generateTenancyAgreementPdf,
   pdfSafeText,
 } from "@/lib/pdf";
+import {
+  buildDataReport,
+  buildFinanceReport,
+  dataReportToCsv,
+  exportDatasetCsv,
+  financeReportToCsv,
+} from "@/lib/analytics";
 import {
   checkDepositCompliance,
   checkNoticeReadiness,
@@ -348,5 +357,45 @@ describe("OpenRent UK statutory rules, Finance/Tax & new PDFs", () => {
     const partial = db.rentPayments.find((p) => p.id === "rp-partial-future");
     expect(partial?.amount).toBe(1350);
     expect(db.rentPayments.some((p) => p.dueDate === "2027-03-01" && p.amount === 1350)).toBe(true);
+  });
+
+  it("builds Finance Report and Data Report analytics, PDFs, and safe CSV dataset exports", async () => {
+    const db = makeSampleDB();
+    db.expenses.push({
+      id: "exp-fin-1",
+      propertyId: "prop-1",
+      date: "2026-06-15",
+      category: "repairs",
+      description: "=HYPERLINK(bad)",
+      amount: 250,
+      allowableForTax: true,
+    });
+    db.rentPayments.push({
+      id: "rp-overdue-45d",
+      tenancyId: "tcy-1",
+      dueDate: "2026-11-01",
+      amount: 1200,
+    });
+
+    const fin = buildFinanceReport(db, { from: "2026-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(fin.totals.expenses).toBe(930);
+    expect(fin.totals.rentCollected).toBeGreaterThan(0);
+    expect(fin.byCategory.some((c) => c.category === "repairs")).toBe(true);
+    expect(fin.byProperty.length).toBe(1);
+
+    const dataRep = buildDataReport(db, "2026-12-24");
+    expect(dataRep.portfolio.occupancyRatePct).toBe(100);
+    expect(dataRep.rentHealth.aging.days31to60.count).toBeGreaterThanOrEqual(1);
+    expect(dataRep.propertyMatrix.length).toBe(1);
+
+    const finPdf = await generateFinanceReportPdf(db, { from: "2026-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(Buffer.from(finPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    const dataPdf = await generateDataReportPdf(db, "2026-12-24");
+    expect(Buffer.from(dataPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    expect(financeReportToCsv(fin)).toContain("MONTHLY");
+    expect(dataReportToCsv(dataRep)).toContain("12 Oak Avenue");
+    expect(exportDatasetCsv(db, "expenses")).toContain("'=HYPERLINK(bad)");
   });
 });

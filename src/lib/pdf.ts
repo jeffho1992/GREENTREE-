@@ -13,6 +13,7 @@ import {
 import { complianceFor, countBadItems } from "./compliance";
 import { locales } from "./i18n";
 import { checkDepositCompliance, checkNoticeReadiness, computeTaxYearSummary } from "./uk";
+import { buildDataReport, buildFinanceReport } from "./analytics";
 import { effectiveRentForDate, paymentStatus } from "./rent";
 import type { DB } from "./types";
 
@@ -766,5 +767,121 @@ export async function generateInspectionReportPdf(db: DB, inspectionId: string):
   }
 
   w.addFooters("GreenTree PMS - Inventory & Inspection Report");
+  return w.save();
+}
+
+export async function generateFinanceReportPdf(
+  db: DB,
+  opts?: { from?: string; to?: string; now?: string }
+): Promise<Uint8Array> {
+  const report = buildFinanceReport(db, opts);
+  const w = new PdfWriter();
+  await w.init(`Finance Report ${report.from} to ${report.to}`);
+  w.drawBanner(
+    "GREENTREE FINANCE & CASHFLOW REPORT",
+    `Period: ${report.from} to ${report.to} | Landlord: ${db.settings.landlord.name || "Portfolio"}`
+  );
+
+  w.sectionHeading("1. EXECUTIVE FINANCIAL SUMMARY");
+  w.keyValueRows([
+    ["Rent Billed", fmtGBP(report.totals.rentBilled)],
+    ["Rent Collected", fmtGBP(report.totals.rentCollected)],
+    ["Collection Rate", `${report.totals.collectionRatePct.toFixed(1)}%`],
+    ["Arrears / Outstanding", fmtGBP(report.totals.arrears)],
+    ["Total Expenses", fmtGBP(report.totals.expenses)],
+    ["Tax-Allowable Expenses", fmtGBP(report.totals.allowableExpenses)],
+    ["Net Operating Cashflow", fmtGBP(report.totals.netCashflow)],
+  ]);
+
+  w.sectionHeading("2. MONTHLY CASHFLOW LEDGER");
+  if (report.monthly.length === 0) {
+    w.paragraph("No monthly activity recorded for the selected period.", { color: MUTED });
+  } else {
+    for (const m of report.monthly) {
+      w.ensureSpace(16);
+      w.paragraph(
+        `${m.month}  |  Billed: ${fmtGBP(m.rentBilled)}  |  Collected: ${fmtGBP(m.rentCollected)}  |  Expenses: ${fmtGBP(m.expenses)}  |  Net: ${fmtGBP(m.netCashflow)}`,
+        { size: 8.6, color: m.netCashflow < 0 ? RED : DARK }
+      );
+    }
+  }
+
+  w.sectionHeading("3. EXPENSE BREAKDOWN BY CATEGORY");
+  if (report.byCategory.length === 0) {
+    w.paragraph("No expenses recorded in this period.", { color: MUTED });
+  } else {
+    for (const c of report.byCategory) {
+      w.ensureSpace(15);
+      w.paragraph(
+        `${c.category.replace("_", " ").toUpperCase()} (${c.count})  —  ${fmtGBP(c.amount)} (${c.sharePct.toFixed(1)}% of spend | Allowable: ${fmtGBP(c.allowableAmount)})`,
+        { size: 8.8 }
+      );
+    }
+  }
+
+  w.sectionHeading("4. PROPERTY P&L & YIELD PERFORMANCE");
+  for (const p of report.byProperty) {
+    w.ensureSpace(22);
+    w.paragraph(
+      `${p.propertyName}: Collected ${fmtGBP(p.rentCollected)} (${p.collectionRatePct.toFixed(1)}%) | Expenses ${fmtGBP(p.expenses)} | Net ${fmtGBP(p.netCashflow)}${
+        p.netYieldPct !== null ? ` | Net Yield ${p.netYieldPct.toFixed(2)}%` : ""
+      }`,
+      { size: 8.8, color: p.netCashflow < 0 ? RED : DARK }
+    );
+  }
+
+  w.addFooters(`GreenTree PMS - Finance Report (${report.from} to ${report.to})`);
+  return w.save();
+}
+
+export async function generateDataReportPdf(db: DB, now = today()): Promise<Uint8Array> {
+  const report = buildDataReport(db, now);
+  const w = new PdfWriter();
+  await w.init(`Portfolio Data & Operations Report - ${report.asOf}`);
+  w.drawBanner(
+    "GREENTREE PORTFOLIO DATA & OPERATIONS REPORT",
+    `Snapshot As Of: ${report.asOf} | Properties: ${report.portfolio.totalProperties} | Active Tenancies: ${report.portfolio.activeTenancies}`
+  );
+
+  w.sectionHeading("1. PORTFOLIO & OCCUPANCY METRICS");
+  w.keyValueRows([
+    ["Total Properties", String(report.portfolio.totalProperties)],
+    ["Occupied / Vacant", `${report.portfolio.occupiedProperties} occupied / ${report.portfolio.vacantProperties} vacant`],
+    ["Occupancy Rate", `${report.portfolio.occupancyRatePct.toFixed(1)}%`],
+    ["Active Tenancies / Tenants", `${report.portfolio.activeTenancies} tenancies / ${report.portfolio.totalTenants} tenants`],
+    ["Monthly Rent Roll", fmtGBP(report.portfolio.monthlyRentRoll)],
+    ["Average Monthly Rent", fmtGBP(report.portfolio.avgMonthlyRent)],
+    ["Recorded Portfolio Value", report.portfolio.totalPortfolioValue > 0 ? fmtGBP(report.portfolio.totalPortfolioValue) : "-"],
+  ]);
+
+  w.sectionHeading("2. RENT COLLECTION & ARREARS AGING");
+  w.keyValueRows([
+    ["Collection Rate (Due/Past)", `${report.rentHealth.collectionRatePct.toFixed(1)}%`],
+    ["Status Counts", `Paid: ${report.rentHealth.paidCount} | Partial: ${report.rentHealth.partialCount} | Overdue: ${report.rentHealth.overdueCount} | Due: ${report.rentHealth.dueCount}`],
+    ["Total Outstanding", fmtGBP(report.rentHealth.totalOutstanding)],
+    ["Aging 1-30 Days", `${report.rentHealth.aging.days1to30.count} item(s) — ${fmtGBP(report.rentHealth.aging.days1to30.amount)}`],
+    ["Aging 31-60 Days", `${report.rentHealth.aging.days31to60.count} item(s) — ${fmtGBP(report.rentHealth.aging.days31to60.amount)}`],
+    ["Aging 60+ Days", `${report.rentHealth.aging.daysOver60.count} item(s) — ${fmtGBP(report.rentHealth.aging.daysOver60.amount)}`],
+  ]);
+
+  w.sectionHeading("3. COMPLIANCE, MAINTENANCE & INSPECTIONS");
+  w.keyValueRows([
+    ["Compliance Health Score", `${report.compliance.complianceScorePct.toFixed(1)}% (${report.compliance.compliantProperties}/${report.portfolio.totalProperties} properties compliant)`],
+    ["Certificates Status", `Expired: ${report.compliance.expiredDocs} | Expiring (60d): ${report.compliance.expiringDocs60d} | Total Docs: ${report.compliance.totalDocuments}`],
+    ["Maintenance Tickets", `Open: ${report.maintenance.openTickets} (${report.maintenance.highOrEmergencyOpen} high/emergency) | Resolved: ${report.maintenance.resolvedTickets}`],
+    ["Maintenance Spend & SLA", `Total Spend: ${fmtGBP(report.maintenance.totalSpend)} | Avg Resolution: ${report.maintenance.avgResolutionDays !== null ? `${report.maintenance.avgResolutionDays} days` : "-"}`],
+    ["Inspections Logged", `Total: ${report.inspections.total} (Check-in: ${report.inspections.checkIn}, Routine: ${report.inspections.routine}, Check-out: ${report.inspections.checkOut})`],
+  ]);
+
+  w.sectionHeading("4. PROPERTY-BY-PROPERTY OPERATIONAL MATRIX");
+  for (const p of report.propertyMatrix) {
+    w.ensureSpace(18);
+    w.paragraph(
+      `${p.propertyName} (${p.postcode}) — ${p.occupied ? "OCCUPIED" : "VACANT"} | Rent: ${fmtGBP(p.monthlyRent)}/mo | Overdue: ${fmtGBP(p.overdueAmount)} | Open Repairs: ${p.openRepairs} | Compliance Issues: ${p.complianceIssues}`,
+      { size: 8.6, color: p.overdueAmount > 0 || p.complianceIssues > 0 ? RED : DARK }
+    );
+  }
+
+  w.addFooters(`GreenTree PMS - Data Report (${report.asOf})`);
   return w.save();
 }
