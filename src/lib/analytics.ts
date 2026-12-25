@@ -359,7 +359,7 @@ export function buildDataReport(db: DB, now = today()): DataReport {
       dueOrPastPaid += Math.min(p.amount, p.paidAmount ?? (p.paidDate ? p.amount : 0));
     }
 
-    if (out > 0 && p.dueDate <= now) {
+    if (out > 0 && p.dueDate < now) {
       totalOutstanding += out;
       const pid = tenancyToProp.get(p.tenancyId);
       if (pid) propOverdue.set(pid, (propOverdue.get(pid) ?? 0) + out);

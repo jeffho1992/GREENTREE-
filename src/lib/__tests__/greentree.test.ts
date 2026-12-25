@@ -397,5 +397,27 @@ describe("OpenRent UK statutory rules, Finance/Tax & new PDFs", () => {
     expect(financeReportToCsv(fin)).toContain("MONTHLY");
     expect(dataReportToCsv(dataRep)).toContain("12 Oak Avenue");
     expect(exportDatasetCsv(db, "expenses")).toContain("'=HYPERLINK(bad)");
+
+    // Regression: collection rate stays bounded 0-100% across period boundaries,
+    // long ranges >60 months keep all months, and same-day due rent is not overdue.
+    db.rentPayments.push({
+      id: "rp-prepaid-next",
+      tenancyId: "tcy-1",
+      dueDate: "2027-01-01",
+      amount: 1200,
+      paidDate: "2026-12-20",
+      paidAmount: 1200,
+    });
+    db.rentPayments.push({
+      id: "rp-due-today",
+      tenancyId: "tcy-1",
+      dueDate: "2026-12-24",
+      amount: 1200,
+    });
+    const longFin = buildFinanceReport(db, { from: "2020-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(longFin.monthly.length).toBe(84);
+    expect(longFin.totals.collectionRatePct).toBeLessThanOrEqual(100);
+    const dataToday = buildDataReport(db, "2026-12-24");
+    expect(dataToday.propertyMatrix[0]?.overdueAmount).toBe(1700); // 500 partial Dec 1 + 1200 Nov 1, NOT Dec 24 due today
   });
 });
