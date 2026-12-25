@@ -4,6 +4,8 @@ import { applyTenancyRenewal, paymentStatus, generateSchedule } from "@/lib/rent
 import { complianceFor, countBadItems } from "@/lib/compliance";
 import { locales } from "@/lib/i18n";
 import {
+  generateDataReportPdf,
+  generateFinanceReportPdf,
   generateInspectionReportPdf,
   generatePortfolioSummaryPdf,
   generateRentStatementPdf,
@@ -13,6 +15,13 @@ import {
   generateTenancyAgreementPdf,
   pdfSafeText,
 } from "@/lib/pdf";
+import {
+  buildDataReport,
+  buildFinanceReport,
+  dataReportToCsv,
+  exportDatasetCsv,
+  financeReportToCsv,
+} from "@/lib/analytics";
 import {
   checkDepositCompliance,
   checkNoticeReadiness,
@@ -348,5 +357,67 @@ describe("OpenRent UK statutory rules, Finance/Tax & new PDFs", () => {
     const partial = db.rentPayments.find((p) => p.id === "rp-partial-future");
     expect(partial?.amount).toBe(1350);
     expect(db.rentPayments.some((p) => p.dueDate === "2027-03-01" && p.amount === 1350)).toBe(true);
+  });
+
+  it("builds Finance Report and Data Report analytics, PDFs, and safe CSV dataset exports", async () => {
+    const db = makeSampleDB();
+    db.expenses.push({
+      id: "exp-fin-1",
+      propertyId: "prop-1",
+      date: "2026-06-15",
+      category: "repairs",
+      description: "=HYPERLINK(bad)",
+      amount: 250,
+      allowableForTax: true,
+    });
+    db.rentPayments.push({
+      id: "rp-overdue-45d",
+      tenancyId: "tcy-1",
+      dueDate: "2026-11-01",
+      amount: 1200,
+    });
+
+    const fin = buildFinanceReport(db, { from: "2026-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(fin.totals.expenses).toBe(930);
+    expect(fin.totals.rentCollected).toBeGreaterThan(0);
+    expect(fin.byCategory.some((c) => c.category === "repairs")).toBe(true);
+    expect(fin.byProperty.length).toBe(1);
+
+    const dataRep = buildDataReport(db, "2026-12-24");
+    expect(dataRep.portfolio.occupancyRatePct).toBe(100);
+    expect(dataRep.rentHealth.aging.days31to60.count).toBeGreaterThanOrEqual(1);
+    expect(dataRep.propertyMatrix.length).toBe(1);
+
+    const finPdf = await generateFinanceReportPdf(db, { from: "2026-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(Buffer.from(finPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    const dataPdf = await generateDataReportPdf(db, "2026-12-24");
+    expect(Buffer.from(dataPdf.slice(0, 5)).toString("ascii")).toBe("%PDF-");
+
+    expect(financeReportToCsv(fin)).toContain("MONTHLY");
+    expect(dataReportToCsv(dataRep)).toContain("12 Oak Avenue");
+    expect(exportDatasetCsv(db, "expenses")).toContain("'=HYPERLINK(bad)");
+
+    // Regression: collection rate stays bounded 0-100% across period boundaries,
+    // long ranges >60 months keep all months, and same-day due rent is not overdue.
+    db.rentPayments.push({
+      id: "rp-prepaid-next",
+      tenancyId: "tcy-1",
+      dueDate: "2027-01-01",
+      amount: 1200,
+      paidDate: "2026-12-20",
+      paidAmount: 1200,
+    });
+    db.rentPayments.push({
+      id: "rp-due-today",
+      tenancyId: "tcy-1",
+      dueDate: "2026-12-24",
+      amount: 1200,
+    });
+    const longFin = buildFinanceReport(db, { from: "2020-01-01", to: "2026-12-31", now: "2026-12-24" });
+    expect(longFin.monthly.length).toBe(84);
+    expect(longFin.totals.collectionRatePct).toBeLessThanOrEqual(100);
+    const dataToday = buildDataReport(db, "2026-12-24");
+    expect(dataToday.propertyMatrix[0]?.overdueAmount).toBe(1700); // 500 partial Dec 1 + 1200 Nov 1, NOT Dec 24 due today
   });
 });

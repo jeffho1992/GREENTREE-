@@ -3,6 +3,7 @@ import {
   GreenTreeClient,
   loadConfig,
   saveConfig,
+  type AnalyticsRes,
   type ConnectionConfig,
   type DashboardRes,
   type ExpenseItem,
@@ -186,6 +187,7 @@ export default function App() {
   const [showAddInsp, setShowAddInsp] = useState(false);
 
   const [taxSummary, setTaxSummary] = useState<TaxSummaryItem | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsRes | null>(null);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
   const [showAddExpense, setShowAddExpense] = useState(false);
 
@@ -220,12 +222,13 @@ export default function App() {
           setTickets(mRes.tickets);
           setInspections(iRes.inspections);
         } else if (target === "finance") {
-          const [pRes, taxRes, expRes, tenRes, remRes] = await Promise.all([
+          const [pRes, taxRes, expRes, tenRes, remRes, anaRes] = await Promise.all([
             client.properties(),
             client.taxSummary(),
             client.expenses(),
             client.tenancies(),
             client.reminders(),
+            client.analytics().catch(() => null),
           ]);
           setPropsList(pRes.properties);
           setTaxSummary(taxRes.summary);
@@ -235,6 +238,7 @@ export default function App() {
             setSelectedTenancyId(tenRes.tenancies[0].id);
           }
           setReminders(remRes);
+          setAnalytics(anaRes);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -1082,6 +1086,77 @@ export default function App() {
               </>
             ) : (
               <>
+                {analytics && (
+                  <div className="kpi-grid">
+                    <div className="kpi positive">
+                      <div className="kpi-label">Collection Rate</div>
+                      <div className="kpi-value good">{analytics.financeReport.totals.collectionRatePct.toFixed(1)}%</div>
+                    </div>
+                    <div className="kpi positive">
+                      <div className="kpi-label">Occupancy</div>
+                      <div className="kpi-value good">{analytics.dataReport.portfolio.occupancyRatePct.toFixed(1)}%</div>
+                    </div>
+                    <div className={`kpi ${analytics.dataReport.compliance.complianceScorePct === 100 ? "positive" : "danger"}`}>
+                      <div className="kpi-label">Compliance</div>
+                      <div className={`kpi-value ${analytics.dataReport.compliance.complianceScorePct === 100 ? "good" : "alert"}`}>
+                        {analytics.dataReport.compliance.complianceScorePct.toFixed(1)}%
+                      </div>
+                    </div>
+                    <div className={`kpi ${analytics.financeReport.totals.netCashflow >= 0 ? "positive" : "danger"}`}>
+                      <div className="kpi-label">12m Net Cash</div>
+                      <div className={`kpi-value ${analytics.financeReport.totals.netCashflow >= 0 ? "good" : "alert"}`}>
+                        {fmtGBP(analytics.financeReport.totals.netCashflow)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="card">
+                  <div className="card-title">Finance &amp; Data Reports</div>
+                  <div className="grid-2">
+                    <a
+                      className="btn btn-primary"
+                      href={client.pdfUrl("finance-report", { format: "pdf" })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Finance PDF
+                    </a>
+                    <a
+                      className="btn btn-outline"
+                      href={client.pdfUrl("finance-report", { format: "csv" })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Finance CSV
+                    </a>
+                    <a
+                      className="btn btn-primary"
+                      href={client.pdfUrl("data-report", { format: "pdf" })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Data Report PDF
+                    </a>
+                    <a
+                      className="btn btn-outline"
+                      href={client.pdfUrl("data-report", { format: "csv" })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Data Report CSV
+                    </a>
+                  </div>
+                  <a
+                    className="btn btn-outline"
+                    href={client.pdfUrl("data-export", { dataset: "all" })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Full Portfolio Backup (JSON)
+                  </a>
+                </div>
+
                 <div className="card">
                   <div className="card-title">{t.reportsTitle}</div>
                   {tenancies.length > 0 && (
