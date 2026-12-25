@@ -228,7 +228,7 @@ export default function App() {
             client.expenses(),
             client.tenancies(),
             client.reminders(),
-            client.analytics(),
+            client.analytics().catch(() => null),
           ]);
           setPropsList(pRes.properties);
           setTaxSummary(taxRes.summary);
