@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f7f8f7;
-  --foreground: #171717;
+  --background: #f4f6f5;
+  --foreground: #0f172a;
+  --surface: #ffffff;
+  --border-subtle: #e2e8f0;
+  --brand: #059669;
+  --brand-dark: #047857;
 }
 
 @theme inline {
@@ -12,12 +16,38 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #101211;
-    --foreground: #ededed;
+    --background: #0b0f0e;
+    --foreground: #f1f5f9;
+    --surface: #121816;
+    --border-subtle: #1e293b;
   }
+}
+
+html {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined table row hover and subtle scrollbars */
+table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+table tbody tr:hover {
+  background-color: rgba(16, 185, 129, 0.04);
+}
+
+@media (prefers-color-scheme: dark) {
+  table tbody tr:hover {
+    background-color: rgba(16, 185, 129, 0.07);
+  }
 }

@@ -101,6 +101,12 @@ export class GreenTreeClient {
     return this.request<{ tenancies: TenancyItem[] }>("/api/v1/tenancies");
   }
 
+  sendMoveInPack(tenancyId: string) {
+    return this.request<{ log: ReminderLogItem }>(`/api/v1/tenancies/${tenancyId}/move-in-pack`, {
+      method: "POST",
+    });
+  }
+
   rent(status = "all") {
     return this.request<RentRes>(`/api/v1/rent?status=${encodeURIComponent(status)}`);
   }
@@ -134,17 +140,72 @@ export class GreenTreeClient {
     return this.request<{ tickets: MaintenanceTicketItem[] }>("/api/v1/maintenance");
   }
 
-  createMaintenance(body: { propertyId: string; title: string; priority?: string; category?: string }) {
+  createMaintenance(body: {
+    propertyId: string;
+    title: string;
+    priority?: string;
+    category?: string;
+    contractorName?: string;
+    estimatedCost?: number;
+  }) {
     return this.request<{ ticket: MaintenanceTicketItem }>("/api/v1/maintenance", {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  resolveMaintenance(id: string) {
+  resolveMaintenance(id: string, opts?: { actualCost?: number; recordExpense?: boolean }) {
     return this.request<{ ticket: MaintenanceTicketItem }>(`/api/v1/maintenance/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ status: "resolved" }),
+      body: JSON.stringify({ status: "resolved", ...opts }),
+    });
+  }
+
+  expenses() {
+    return this.request<{ expenses: ExpenseItem[] }>("/api/v1/expenses");
+  }
+
+  createExpense(body: {
+    propertyId: string;
+    date: string;
+    category: string;
+    description: string;
+    amount: number;
+    vendor?: string;
+    allowableForTax?: boolean;
+  }) {
+    return this.request<{ expense: ExpenseItem }>("/api/v1/expenses", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  deleteExpense(id: string) {
+    return this.request(`/api/v1/expenses/${id}`, { method: "DELETE" });
+  }
+
+  taxSummary(taxYearStart?: number) {
+    const q = taxYearStart ? `?taxYearStart=${taxYearStart}` : "";
+    return this.request<{ summary: TaxSummaryItem }>(`/api/v1/finance/tax-summary${q}`);
+  }
+
+  inspections() {
+    return this.request<{ inspections: InspectionItem[] }>("/api/v1/inspections");
+  }
+
+  createInspection(body: {
+    propertyId: string;
+    type: "check_in" | "routine" | "check_out";
+    date?: string;
+    gasMeter?: string;
+    electricMeter?: string;
+    waterMeter?: string;
+    keysHandedOver?: string;
+    overallNotes?: string;
+  }) {
+    return this.request<{ inspection: InspectionItem }>("/api/v1/inspections", {
+      method: "POST",
+      body: JSON.stringify(body),
     });
   }
 
@@ -189,7 +250,44 @@ export interface MaintenanceTicketItem {
   priority: string;
   status: string;
   reportedDate: string;
+  contractorName?: string;
+  estimatedCost?: number;
   actualCost?: number;
+}
+
+export interface ExpenseItem {
+  id: string;
+  propertyId: string;
+  propertyName?: string;
+  date: string;
+  category: string;
+  description: string;
+  amount: number;
+  vendor?: string;
+  allowableForTax: boolean;
+}
+
+export interface TaxSummaryItem {
+  label: string;
+  from: string;
+  to: string;
+  totalRentCollected: number;
+  totalExpenses: number;
+  totalAllowableExpenses: number;
+  netTaxableProfit: number;
+}
+
+export interface InspectionItem {
+  id: string;
+  propertyId: string;
+  propertyName?: string;
+  type: "check_in" | "routine" | "check_out";
+  date: string;
+  gasMeter?: string;
+  electricMeter?: string;
+  waterMeter?: string;
+  keysHandedOver?: string;
+  overallNotes?: string;
 }
 
 export interface PropertyItem {
