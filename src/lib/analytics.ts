@@ -188,10 +188,12 @@ export function buildFinanceReport(
   }
 
   let totalBilled = 0;
+  let totalBilledCollected = 0;
   let totalCollected = 0;
   let totalArrears = 0;
 
   const propBilled = new Map<string, number>();
+  const propBilledCollected = new Map<string, number>();
   const propCollected = new Map<string, number>();
   const propArrears = new Map<string, number>();
   const propExpenses = new Map<string, number>();
@@ -202,10 +204,15 @@ export function buildFinanceReport(
       const m = p.dueDate.slice(0, 7);
       const row = monthMap.get(m);
       const out = outstandingAmount(p);
+      const paidTowardBill = Math.min(p.amount, p.paidAmount ?? (p.paidDate ? p.amount : 0));
       totalBilled += p.amount;
+      totalBilledCollected += paidTowardBill;
       if (row) row.rentBilled += p.amount;
-      if (pid) propBilled.set(pid, (propBilled.get(pid) ?? 0) + p.amount);
-      if (p.dueDate <= now && out > 0) {
+      if (pid) {
+        propBilled.set(pid, (propBilled.get(pid) ?? 0) + p.amount);
+        propBilledCollected.set(pid, (propBilledCollected.get(pid) ?? 0) + paidTowardBill);
+      }
+      if (p.dueDate < now && out > 0) {
         totalArrears += out;
         if (row) row.arrears += out;
         if (pid) propArrears.set(pid, (propArrears.get(pid) ?? 0) + out);
@@ -262,6 +269,7 @@ export function buildFinanceReport(
 
   const byProperty: PropertyFinanceRow[] = db.properties.map((prop) => {
     const billed = round2(propBilled.get(prop.id) ?? 0);
+    const billedCollected = round2(propBilledCollected.get(prop.id) ?? 0);
     const collected = round2(propCollected.get(prop.id) ?? 0);
     const arrears = round2(propArrears.get(prop.id) ?? 0);
     const expenses = round2(propExpenses.get(prop.id) ?? 0);
@@ -272,7 +280,7 @@ export function buildFinanceReport(
       propertyName: prop.name,
       rentBilled: billed,
       rentCollected: collected,
-      collectionRatePct: billed > 0 ? round2((collected / billed) * 100) : 100,
+      collectionRatePct: billed > 0 ? round2((billedCollected / billed) * 100) : 100,
       arrears,
       expenses,
       netCashflow: net,
@@ -289,7 +297,7 @@ export function buildFinanceReport(
     totals: {
       rentBilled: round2(totalBilled),
       rentCollected: round2(totalCollected),
-      collectionRatePct: totalBilled > 0 ? round2((totalCollected / totalBilled) * 100) : 100,
+      collectionRatePct: totalBilled > 0 ? round2((totalBilledCollected / totalBilled) * 100) : 100,
       arrears: round2(totalArrears),
       expenses: round2(totalExpenses),
       allowableExpenses: round2(totalAllowable),
