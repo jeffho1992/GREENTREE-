@@ -150,12 +150,13 @@ function listMonths(from: string, to: string): string[] {
   const [fy, fm] = from.split("-").map(Number);
   const [ty, tm] = to.split("-").map(Number);
   if (!fy || !fm || !ty || !tm) return [];
+  if (fy > ty || (fy === ty && fm > tm)) return [];
+  const totalMonths = Math.min((ty - fy) * 12 + (tm - fm) + 1, 1200);
   const months: string[] = [];
   let y = fy;
   let m = fm;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < totalMonths; i++) {
     months.push(`${y}-${String(m).padStart(2, "0")}`);
-    if (y > ty || (y === ty && m >= tm)) break;
     m += 1;
     if (m > 12) {
       m = 1;
