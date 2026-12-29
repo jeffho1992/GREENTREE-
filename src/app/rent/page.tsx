@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Badge, Card, Table, SelectInput, TextInput } from "@/components/ui";
+import { Badge, Card, StatCard, Table, inputCls } from "@/components/ui";
 import { markRentPaid, unmarkRentPaid } from "@/lib/actions";
 import { fmtGBP, getProperty, outstandingAmount, readDB, today } from "@/lib/db";
 import { paymentStatus, type RentStatus } from "@/lib/rent";
@@ -36,82 +36,88 @@ export default async function RentPage({ searchParams }: { searchParams: Promise
 
   const outstanding = rows.reduce((s, r) => s + outstandingAmount(r.p), 0);
   const collected = rows.reduce((s, r) => s + (r.p.paidDate ? (r.p.paidAmount ?? r.p.amount) : 0), 0);
+  const overdueCount = rows.filter((r) => r.status === "overdue").length;
+  const partialCount = rows.filter((r) => r.status === "partial").length;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">{t.rent.title}</h1>
-        <div className="flex flex-wrap items-center gap-4 text-sm">
-          <span>
-            {t.rent.totalDue}: <strong className="text-red-600">{fmtGBP(outstanding)}</strong>
-          </span>
-          <span>
-            {t.rent.totalCollected}: <strong className="text-green-700">{fmtGBP(collected)}</strong>
-          </span>
-          <Link
-            href="/reports"
-            className="rounded-md border border-green-700 px-3 py-1.5 text-sm font-medium text-green-800 hover:bg-green-50 dark:border-green-500 dark:text-green-400"
-          >
-            {t.tenancy.statementPdf}
-          </Link>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">{t.rent.title}</h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Track rent schedules, partial payments, arrears, and payment methods
+          </p>
         </div>
+        <Link
+          href="/reports"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+        >
+          {t.tenancy.statementPdf}
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard label={t.rent.totalCollected} value={fmtGBP(collected)} tone="positive" />
+        <StatCard label={t.rent.totalDue} value={fmtGBP(outstanding)} tone={outstanding > 0 ? "danger" : "positive"} />
+        <StatCard label={t.rent.overdue} value={String(overdueCount)} tone={overdueCount > 0 ? "danger" : "neutral"} />
+        <StatCard label={t.rent.partial} value={String(partialCount)} tone={partialCount > 0 ? "warning" : "neutral"} />
       </div>
 
       <form method="GET" className="flex flex-wrap items-center gap-2">
-        <SelectInput name="status" defaultValue={statusFilter} className="w-40 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+        <select name="status" defaultValue={statusFilter} className={`${inputCls} w-auto py-1.5 text-xs`}>
           <option value="all">{t.common.all}</option>
           <option value="overdue">{t.rent.overdue}</option>
           <option value="partial">{t.rent.partial}</option>
           <option value="due">{t.rent.due}</option>
           <option value="upcoming">{t.rent.upcoming}</option>
           <option value="paid">{t.rent.paid}</option>
-        </SelectInput>
-        <SelectInput name="propertyId" defaultValue={propertyFilter} className="w-52 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+        </select>
+        <select name="propertyId" defaultValue={propertyFilter} className={`${inputCls} w-auto py-1.5 text-xs`}>
           <option value="">{t.common.all} ({t.property.title})</option>
           {db.properties.map((prop) => (
             <option key={prop.id} value={prop.id}>
               {prop.name}
             </option>
           ))}
-        </SelectInput>
-        <button type="submit" className="rounded-md bg-green-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-800">
+        </select>
+        <button type="submit" className="rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
           {t.common.filter}
         </button>
         {(statusFilter !== "all" || propertyFilter) && (
-          <Link href="/rent" className="text-sm text-zinc-500 hover:underline">
+          <Link href="/rent" className="text-xs font-medium text-zinc-500 hover:underline">
             {t.common.reset}
           </Link>
         )}
       </form>
 
-      <Card>
+      <Card title={`Ledger (${rows.length})`}>
         {rows.length === 0 ? (
           <p className="text-sm text-zinc-500">{t.rent.empty}</p>
         ) : (
           <Table head={[t.tenancy.property, t.common.dueDate, t.common.amount, t.common.status, t.common.actions]}>
             {rows.map(({ p, status, tenancy }) => (
-              <tr key={p.id} className="border-b border-zinc-100 align-top dark:border-zinc-800">
-                <td className="px-3 py-2">
+              <tr key={p.id} className="align-top">
+                <td className="px-3.5 py-2.5">
                   {tenancy && (
-                    <Link href={`/tenancies/${tenancy.id}`} className="text-green-800 hover:underline dark:text-green-400">
+                    <Link href={`/tenancies/${tenancy.id}`} className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400">
                       {getProperty(db, tenancy.propertyId)?.name ?? "?"}
                     </Link>
                   )}
                 </td>
-                <td className="px-3 py-2">{p.dueDate}</td>
-                <td className="px-3 py-2">{fmtGBP(p.amount)}</td>
-                <td className="px-3 py-2">
+                <td className="tabular-nums px-3.5 py-2.5 text-zinc-600 dark:text-zinc-400">{p.dueDate}</td>
+                <td className="tabular-nums px-3.5 py-2.5 font-medium">{fmtGBP(p.amount)}</td>
+                <td className="px-3.5 py-2.5">
                   <Badge color={statusColor[status]}>{t.rent[status]}</Badge>
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-3.5 py-2.5">
                   {p.paidDate ? (
-                    <div className="flex flex-wrap items-center gap-3 text-sm">
-                      <span>
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
                         {p.paidDate} · {fmtGBP(p.paidAmount ?? p.amount)} · {p.method ?? ""}
                       </span>
                       <form action={unmarkRentPaid}>
                         <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" className="text-zinc-500 hover:underline">
+                        <button type="submit" className="font-medium text-zinc-500 hover:underline">
                           {t.rent.unmark}
                         </button>
                       </form>
@@ -131,17 +137,17 @@ export default async function RentPage({ searchParams }: { searchParams: Promise
 
 function RentPayForm({ id, amount, t }: { id: string; amount: number; t: Dict }) {
   return (
-    <form action={markRentPaid} className="flex flex-wrap items-center gap-2">
+    <form action={markRentPaid} className="flex flex-wrap items-center gap-1.5">
       <input type="hidden" name="id" value={id} />
-      <TextInput name="paidDate" type="date" defaultValue={today()} className="w-36 rounded-md border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-      <TextInput name="paidAmount" type="number" step="0.01" min={0} defaultValue={amount} className="w-28 rounded-md border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-      <SelectInput name="method" defaultValue="bank" className="rounded-md border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+      <input name="paidDate" type="date" defaultValue={today()} className={`${inputCls} w-36 py-1 text-xs`} />
+      <input name="paidAmount" type="number" step="0.01" min={0} defaultValue={amount} className={`${inputCls} w-24 py-1 text-xs`} />
+      <select name="method" defaultValue="bank" className={`${inputCls} w-auto py-1 text-xs`}>
         <option value="bank">{t.rent.methodBank}</option>
         <option value="standing">{t.rent.methodStanding}</option>
         <option value="cash">{t.rent.methodCash}</option>
         <option value="other">{t.rent.methodOther}</option>
-      </SelectInput>
-      <button type="submit" className="rounded-md bg-green-700 px-3 py-1 text-sm text-white hover:bg-green-800">
+      </select>
+      <button type="submit" className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800">
         {t.rent.markPaid}
       </button>
     </form>

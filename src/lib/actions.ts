@@ -1,13 +1,12 @@
 "use server";
 
-import fs from "node:fs";
-import path from "node:path";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { addDays, addMonths, getUploadDir, newId, paymentsForTenancy, readDB, today, writeDB } from "./db";
+import { addDays, addMonths, newId, paymentsForTenancy, readDB, today, writeDB } from "./db";
 import { applyTenancyRenewal, generateSchedule } from "./rent";
 import { runDueReminders, sendMoveInPackEmail, sendTestEmail } from "./reminders";
+import { deleteUploadFile, sanitizeFileName, saveUpload } from "./storage";
 import type {
   DB,
   DocType,
@@ -89,15 +88,19 @@ export async function updateProperty(fd: FormData) {
 }
 
 export async function deleteProperty(fd: FormData) {
-  const db = readDB();
   const id = str(fd, "id");
+  const initial = readDB();
+  const filesToDelete = initial.documents
+    .filter((d) => d.propertyId === id && d.fileName)
+    .map((d) => d.fileName!);
+  for (const fileName of filesToDelete) {
+    await deleteUploadFile(fileName);
+  }
+  const db = readDB();
   const tenancyIds = db.tenancies.filter((t) => t.propertyId === id).map((t) => t.id);
   db.properties = db.properties.filter((p) => p.id !== id);
   db.tenancies = db.tenancies.filter((t) => t.propertyId !== id);
   db.rentPayments = db.rentPayments.filter((r) => !tenancyIds.includes(r.tenancyId));
-  for (const d of db.documents.filter((d) => d.propertyId === id)) {
-    deleteUpload(d.fileName);
-  }
   db.documents = db.documents.filter((d) => d.propertyId !== id);
   writeDB(db);
   refresh();
@@ -296,28 +299,16 @@ export async function extendSchedule(fd: FormData) {
 
 // ---------- Documents ----------
 
-function deleteUpload(fileName?: string) {
-  if (!fileName) return;
-  const safe = path.basename(fileName);
-  try {
-    fs.unlinkSync(path.join(getUploadDir(), safe));
-  } catch {
-    // already gone
-  }
-}
-
 export async function createDocument(fd: FormData) {
-  const db = readDB();
   let fileName: string | undefined;
   const file = fd.get("file");
   if (file instanceof File && file.size > 0) {
-    const uploadDir = getUploadDir();
-    fs.mkdirSync(uploadDir, { recursive: true });
-    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const safe = sanitizeFileName(file.name);
     fileName = `${newId()}-${safe}`;
     const buf = Buffer.from(await file.arrayBuffer());
-    fs.writeFileSync(path.join(uploadDir, fileName), buf);
+    await saveUpload(fileName, buf);
   }
+  const db = readDB();
   db.documents.push({
     id: newId(),
     propertyId: str(fd, "propertyId"),
@@ -336,10 +327,11 @@ export async function createDocument(fd: FormData) {
 }
 
 export async function deleteDocument(fd: FormData) {
-  const db = readDB();
   const id = str(fd, "id");
-  const doc = db.documents.find((d) => d.id === id);
-  if (doc) deleteUpload(doc.fileName);
+  const initial = readDB();
+  const doc = initial.documents.find((d) => d.id === id);
+  if (doc?.fileName) await deleteUploadFile(doc.fileName);
+  const db = readDB();
   db.documents = db.documents.filter((d) => d.id !== id);
   writeDB(db);
   refresh();
@@ -373,7 +365,12 @@ export async function updateSettings(fd: FormData) {
     docExpiryDaysBefore: Math.max(1, num(fd, "docExpiryDaysBefore") || 60),
     ccLandlord: fd.get("ccLandlord") === "on",
   };
-  db.settings.apiKey = str(fd, "apiKey");
+  const newApiKey = str(fd, "apiKey");
+  if (fd.get("clearApiKey") === "on") {
+    db.settings.apiKey = "";
+  } else if (newApiKey !== "") {
+    db.settings.apiKey = newApiKey;
+  }
   writeDB(db);
   refresh();
   redirect("/settings?saved=1");
