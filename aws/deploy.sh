@@ -46,11 +46,11 @@ PARAM_OVERRIDES=(
   "ProjectName=${PROJECT_NAME}"
   "ImageTag=${IMAGE_TAG}"
 )
-# Only override optional parameters when the env var is explicitly set (including empty string to clear)
+# Only override optional parameters when set; API_KEY requires a non-empty value to prevent accidental auth removal
 if [[ -n "${SES_FROM+x}" ]]; then
   PARAM_OVERRIDES+=("SesFromAddress=${SES_FROM}")
 fi
-if [[ -n "${API_KEY+x}" ]]; then
+if [[ -n "${API_KEY:-}" ]]; then
   PARAM_OVERRIDES+=("ApiKey=${API_KEY}")
 fi
 if [[ -n "${CERT_ARN+x}" ]]; then
@@ -68,7 +68,7 @@ aws cloudformation deploy \
   --parameter-overrides "${PARAM_OVERRIDES[@]}"
 
 # Force a new ECS task rollout when API_KEY was rotated so running tasks reload the secret
-if [[ -n "${API_KEY+x}" ]]; then
+if [[ -n "${API_KEY:-}" ]]; then
   echo "==> 4/5 Forcing ECS service rollout to load updated API_KEY secret..."
   aws ecs update-service \
     --region "${REGION}" \

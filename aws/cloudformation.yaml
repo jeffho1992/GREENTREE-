@@ -401,6 +401,9 @@ Resources:
       Cluster: !Ref EcsCluster
       TaskDefinition: !Ref TaskDefinition
       DesiredCount: !Ref DesiredCount
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
       LaunchType: FARGATE
       NetworkConfiguration:
         AwsvpcConfiguration:
