@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import nodemailer from "nodemailer";
 import {
   daysUntil,
@@ -7,7 +6,6 @@ import {
   formatAddress,
   getProperty,
   getTenant,
-  getUploadDir,
   newId,
   outstandingAmount,
   readDB,
@@ -17,6 +15,7 @@ import {
 import { generateTenancyAgreementPdf } from "./pdf";
 import { locales } from "./i18n";
 import { paymentStatus } from "./rent";
+import { readUpload } from "./storage";
 import type { AppSettings, DB, ReminderLog, ReminderType, SmtpSettings } from "./types";
 
 export interface ReminderCandidate {
@@ -45,9 +44,36 @@ export function resolveSmtpConfig(settings: AppSettings): SmtpSettings {
   };
 }
 
-export function isSmtpConfigured(settings: AppSettings): boolean {
+export interface EmailProviderInfo {
+  provider: "ses" | "smtp" | "none";
+  from: string;
+  region?: string;
+}
+
+export function getEmailProviderInfo(settings: AppSettings): EmailProviderInfo {
+  const sesEnabled = process.env.AWS_SES_ENABLED === "true" || Boolean(process.env.AWS_SES_FROM?.trim());
+  const sesFrom =
+    process.env.AWS_SES_FROM?.trim() ||
+    settings.smtp.from ||
+    process.env.SMTP_FROM ||
+    settings.landlord.email ||
+    "";
+  if (sesEnabled && sesFrom) {
+    return {
+      provider: "ses",
+      from: sesFrom,
+      region: process.env.AWS_SES_REGION || process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "eu-west-2",
+    };
+  }
   const cfg = resolveSmtpConfig(settings);
-  return Boolean(cfg.host && cfg.from);
+  if (cfg.host && cfg.from) {
+    return { provider: "smtp", from: cfg.from };
+  }
+  return { provider: "none", from: "" };
+}
+
+export function isSmtpConfigured(settings: AppSettings): boolean {
+  return getEmailProviderInfo(settings).provider !== "none";
 }
 
 function wasSentRecently(logs: ReminderLog[], type: ReminderType, refId: string, withinDays = 3): boolean {
@@ -194,18 +220,9 @@ export async function sendSmtpMail(
     attachments?: Array<{ filename: string; content: Buffer | Uint8Array; contentType?: string }>;
   }
 ): Promise<void> {
-  const cfg = resolveSmtpConfig(settings);
-  if (!cfg.host || !cfg.from) {
-    throw new Error("SMTP is not configured (missing host or from address).");
-  }
-  const transporter = nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port || 587,
-    secure: cfg.secure,
-    auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
-  });
-  await transporter.sendMail({
-    from: cfg.from,
+  const providerInfo = getEmailProviderInfo(settings);
+  const mailPayload = {
+    from: providerInfo.from,
     to: opts.to,
     cc: opts.cc,
     subject: opts.subject,
@@ -216,7 +233,33 @@ export async function sendSmtpMail(
       content: Buffer.from(a.content),
       contentType: a.contentType,
     })),
+  };
+
+  if (providerInfo.provider === "ses") {
+    const rawTransport = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: "windows" });
+    const info = await rawTransport.sendMail(mailPayload);
+    const rawData = Buffer.isBuffer(info.message) ? info.message : Buffer.from(String(info.message));
+    const ses = new SESv2Client({ region: providerInfo.region });
+    await ses.send(
+      new SendEmailCommand({
+        FromEmailAddress: providerInfo.from,
+        Content: { Raw: { Data: rawData } },
+      })
+    );
+    return;
+  }
+
+  const cfg = resolveSmtpConfig(settings);
+  if (!cfg.host || !cfg.from) {
+    throw new Error("Email transport is not configured (set AWS SES env vars or SMTP settings).");
+  }
+  const transporter = nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port || 587,
+    secure: cfg.secure,
+    auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
   });
+  await transporter.sendMail({ ...mailPayload, from: cfg.from });
 }
 
 function appendLog(db: DB, log: ReminderLog) {
@@ -347,16 +390,15 @@ export async function sendMoveInPackEmail(db: DB, tenancyId: string): Promise<Re
 
   const propertyPackTypes = new Set(["gas_safety", "epc", "eicr", "how_to_rent"]);
   const tenancyOnlyPackTypes = new Set(["deposit_certificate", "deposit_prescribed_info"]);
-  const uploadDir = getUploadDir();
   const attachedNames: string[] = ["Tenancy Agreement (AST PDF)"];
   for (const doc of db.documents) {
     if (doc.propertyId !== property.id || !doc.fileName) continue;
     const isPropDoc = propertyPackTypes.has(doc.type) && (!doc.tenancyId || doc.tenancyId === tenancy.id);
     const isTenancyDepositDoc = tenancyOnlyPackTypes.has(doc.type) && doc.tenancyId === tenancy.id;
     if (!isPropDoc && !isTenancyDepositDoc) continue;
-    const fp = path.join(uploadDir, path.basename(doc.fileName));
-    if (fs.existsSync(fp)) {
-      attachments.push({ filename: doc.fileName, content: fs.readFileSync(fp) });
+    const uploaded = await readUpload(doc.fileName);
+    if (uploaded) {
+      attachments.push({ filename: doc.fileName, content: uploaded.buffer, contentType: uploaded.contentType });
       attachedNames.push(`${doc.name} (${doc.type})`);
     }
   }

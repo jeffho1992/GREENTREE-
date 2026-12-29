@@ -1,0 +1,10 @@
+node_modules
+.next
+.git
+.gitignore
+data
+mobile
+*.log
+.env
+.env.*
+!.env.example
