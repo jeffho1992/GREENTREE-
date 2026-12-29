@@ -88,19 +88,20 @@ export async function updateProperty(fd: FormData) {
 }
 
 export async function deleteProperty(fd: FormData) {
-  const db = readDB();
   const id = str(fd, "id");
+  const initial = readDB();
+  const filesToDelete = initial.documents
+    .filter((d) => d.propertyId === id && d.fileName)
+    .map((d) => d.fileName!);
+  for (const fileName of filesToDelete) {
+    await deleteUploadFile(fileName);
+  }
+  const db = readDB();
   const tenancyIds = db.tenancies.filter((t) => t.propertyId === id).map((t) => t.id);
   db.properties = db.properties.filter((p) => p.id !== id);
   db.tenancies = db.tenancies.filter((t) => t.propertyId !== id);
   db.rentPayments = db.rentPayments.filter((r) => !tenancyIds.includes(r.tenancyId));
-  for (const d of db.documents.filter((d) => d.propertyId === id)) {
-    await deleteUploadFile(d.fileName);
-  }
   db.documents = db.documents.filter((d) => d.propertyId !== id);
-  db.maintenanceTickets = db.maintenanceTickets.filter((m) => m.propertyId !== id);
-  db.expenses = db.expenses.filter((e) => e.propertyId !== id);
-  db.inspections = db.inspections.filter((i) => i.propertyId !== id);
   writeDB(db);
   refresh();
   redirect("/properties");
@@ -299,7 +300,6 @@ export async function extendSchedule(fd: FormData) {
 // ---------- Documents ----------
 
 export async function createDocument(fd: FormData) {
-  const db = readDB();
   let fileName: string | undefined;
   const file = fd.get("file");
   if (file instanceof File && file.size > 0) {
@@ -308,6 +308,7 @@ export async function createDocument(fd: FormData) {
     const buf = Buffer.from(await file.arrayBuffer());
     await saveUpload(fileName, buf);
   }
+  const db = readDB();
   db.documents.push({
     id: newId(),
     propertyId: str(fd, "propertyId"),
@@ -326,10 +327,11 @@ export async function createDocument(fd: FormData) {
 }
 
 export async function deleteDocument(fd: FormData) {
-  const db = readDB();
   const id = str(fd, "id");
-  const doc = db.documents.find((d) => d.id === id);
-  if (doc) await deleteUploadFile(doc.fileName);
+  const initial = readDB();
+  const doc = initial.documents.find((d) => d.id === id);
+  if (doc?.fileName) await deleteUploadFile(doc.fileName);
+  const db = readDB();
   db.documents = db.documents.filter((d) => d.id !== id);
   writeDB(db);
   refresh();

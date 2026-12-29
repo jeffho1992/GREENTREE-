@@ -1,16 +1,14 @@
-import fs from "node:fs";
-import path from "node:path";
 import { apiError, apiJson, apiOptions, requireAuth } from "@/lib/api";
 import { complianceFor } from "@/lib/compliance";
 import {
   activeTenancyForProperty,
   documentsForProperty,
-  getUploadDir,
   readDB,
   tenanciesForProperty,
   writeDB,
 } from "@/lib/db";
 import { locales } from "@/lib/i18n";
+import { deleteUploadFile } from "@/lib/storage";
 import type { Property } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -66,26 +64,25 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const db = readDB();
-  const denied = requireAuth(req, db);
+  const initial = readDB();
+  const denied = requireAuth(req, initial);
   if (denied) return denied;
 
   const { id } = await params;
-  if (!db.properties.some((p) => p.id === id)) return apiError("Property not found", 404);
+  if (!initial.properties.some((p) => p.id === id)) return apiError("Property not found", 404);
 
+  const filesToDelete = initial.documents
+    .filter((d) => d.propertyId === id && d.fileName)
+    .map((d) => d.fileName!);
+  for (const fileName of filesToDelete) {
+    await deleteUploadFile(fileName);
+  }
+
+  const db = readDB();
   const tenancyIds = db.tenancies.filter((t) => t.propertyId === id).map((t) => t.id);
   db.properties = db.properties.filter((p) => p.id !== id);
   db.tenancies = db.tenancies.filter((t) => t.propertyId !== id);
   db.rentPayments = db.rentPayments.filter((r) => !tenancyIds.includes(r.tenancyId));
-  for (const d of db.documents.filter((d) => d.propertyId === id)) {
-    if (d.fileName) {
-      try {
-        fs.unlinkSync(path.join(getUploadDir(), path.basename(d.fileName)));
-      } catch {
-        // ignore
-      }
-    }
-  }
   db.documents = db.documents.filter((d) => d.propertyId !== id);
   writeDB(db);
   return apiJson({ deleted: true });
