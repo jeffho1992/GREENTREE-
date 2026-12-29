@@ -38,11 +38,16 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional ACM TLS certificate ARN for HTTPS (443) + HTTP->HTTPS redirect
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Optional custom domain matching CertificateArn (e.g. app.yourdomain.co.uk)
 
 Conditions:
   HasSesFrom: !Not [!Equals [!Ref SesFromAddress, ""]]
   HasApiKey: !Not [!Equals [!Ref ApiKey, ""]]
   HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
+  HasDomainName: !Not [!Equals [!Ref DomainName, ""]]
 
 Resources:
   # ---------------- Networking (VPC & Subnets) ----------------
@@ -406,14 +411,23 @@ Resources:
         - ContainerName: greentree
           ContainerPort: 3000
           TargetGroupArn: !Ref TargetGroup
+      Tags:
+        - Key: ActiveListener
+          Value: !If [HasCertificate, !Ref HttpsListener, !Ref HttpListener]
 
 Outputs:
   ServiceUrl:
-    Description: Public URL for GreenTree Web & Mobile API (HTTPS when CertificateArn is set)
+    Description: Public URL for GreenTree Web & Mobile API (custom HTTPS domain when DomainName + CertificateArn are set)
     Value: !If
       - HasCertificate
-      - !Sub "https://${LoadBalancer.DNSName}"
+      - !If
+        - HasDomainName
+        - !Sub "https://${DomainName}"
+        - !Sub "https://<your-custom-domain> (point DNS alias to ${LoadBalancer.DNSName})"
       - !Sub "http://${LoadBalancer.DNSName}"
+  AlbDnsName:
+    Description: ALB DNS name for Route 53 Alias / CNAME record
+    Value: !GetAtt LoadBalancer.DNSName
   EcrRepositoryUri:
     Description: ECR Repository URI for Docker images
     Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${ProjectName}"

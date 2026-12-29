@@ -36,13 +36,14 @@ GreenTree is architected to deploy cleanly to **AWS `eu-west-2` (London)** for U
 ```bash
 chmod +x aws/deploy.sh
 AWS_REGION=eu-west-2 \
+DOMAIN_NAME="app.yourdomain.co.uk" \
 CERT_ARN="arn:aws:acm:eu-west-2:<ACCOUNT_ID>:certificate/<CERT_ID>" \
 SES_FROM="GreenTree <noreply@yourdomain.co.uk>" \
 API_KEY="your-strong-random-api-key" \
 ./aws/deploy.sh
 ```
 
-> **Security note**: Always pass `CERT_ARN` (an ACM certificate for your custom domain) so traffic is encrypted over HTTPS (`:443`) with automatic HTTP → HTTPS redirect before entering `API_KEY` in the mobile app. Omitting `API_KEY`, `SES_FROM`, or `CERT_ARN` on subsequent redeploys preserves the existing CloudFormation parameter values.
+> **Security note**: Always pass `DOMAIN_NAME` and `CERT_ARN` (an ACM certificate for your custom domain) so traffic is encrypted over HTTPS (`:443`) with automatic HTTP → HTTPS redirect before entering `API_KEY` in the mobile app. Omitting `API_KEY`, `SES_FROM`, `CERT_ARN`, or `DOMAIN_NAME` on subsequent redeploys preserves existing values; pass an explicit empty string (e.g. `SES_FROM=""`) to clear a parameter and revert to SMTP.
 
 After deployment, point your custom domain (Route 53 alias) to the ALB DNS name and open `/settings` to verify **Document Storage = AWS S3** and **Email Transport = AWS SES**.
 
