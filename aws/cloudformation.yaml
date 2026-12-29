@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   GreenTree Property Management System — Production AWS Stack
-  (ECS Fargate + ALB + Amazon S3 Documents + Amazon EFS Data + Amazon SES + ECR + CloudWatch)
+  (ECS Fargate + ALB w/ optional ACM HTTPS + Amazon S3 Documents + Amazon EFS Data + Secrets Manager + Amazon SES + CloudWatch)
 
 Parameters:
   ProjectName:
@@ -23,19 +23,26 @@ Parameters:
     Type: Number
     Default: 1
     MinValue: 1
-    MaxValue: 4
+    MaxValue: 1
+    Description: Single-writer JSON/EFS persistence requires DesiredCount=1
   ApiKey:
     Type: String
     NoEcho: true
     Default: ""
-    Description: Optional shared API key for Mobile App and scheduled reminders
+    Description: Optional shared API key stored in AWS Secrets Manager for Mobile App & cron
   SesFromAddress:
     Type: String
     Default: ""
     Description: Verified Amazon SES sender address (leave blank to use SMTP settings)
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: Optional ACM TLS certificate ARN for HTTPS (443) + HTTP->HTTPS redirect
 
 Conditions:
   HasSesFrom: !Not [!Equals [!Ref SesFromAddress, ""]]
+  HasApiKey: !Not [!Equals [!Ref ApiKey, ""]]
+  HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
 
 Resources:
   # ---------------- Networking (VPC & Subnets) ----------------
@@ -195,16 +202,14 @@ Resources:
           OwnerGid: "1001"
           Permissions: "0755"
 
-  # ---------------- Container Registry (ECR) ----------------
-  EcrRepository:
-    Type: AWS::ECR::Repository
+  # ---------------- Secrets Manager (API Key) ----------------
+  ApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: HasApiKey
     Properties:
-      RepositoryName: !Ref ProjectName
-      ImageScanningConfiguration:
-        ScanOnPush: true
-      LifecyclePolicy:
-        LifecyclePolicyText: |
-          {"rules":[{"rulePriority":1,"description":"Keep last 10 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}
+      Name: !Sub "${ProjectName}/api-key"
+      Description: GreenTree shared API key for Mobile App and scheduled reminders
+      SecretString: !Ref ApiKey
 
   # ---------------- IAM Roles ----------------
   TaskExecutionRole:
@@ -219,6 +224,18 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - !If
+          - HasApiKey
+          - PolicyName: ReadApiKeySecret
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  Resource: !Ref ApiKeySecret
+          - !Ref AWS::NoValue
 
   TaskRole:
     Type: AWS::IAM::Role
@@ -278,6 +295,27 @@ Resources:
       Port: 80
       Protocol: HTTP
       DefaultActions:
+        - !If
+          - HasCertificate
+          - Type: redirect
+            RedirectConfig:
+              Protocol: HTTPS
+              Port: "443"
+              StatusCode: HTTP_301
+          - Type: forward
+            TargetGroupArn: !Ref TargetGroup
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Condition: HasCertificate
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
 
@@ -299,6 +337,9 @@ Resources:
       Family: !Sub "${ProjectName}-app"
       NetworkMode: awsvpc
       RequiresCompatibilities: [FARGATE]
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
       Cpu: !Ref Cpu
       Memory: !Ref Memory
       ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
@@ -312,7 +353,7 @@ Resources:
               AccessPointId: !Ref EfsAccessPoint
       ContainerDefinitions:
         - Name: greentree
-          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${EcrRepository}:${ImageTag}"
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${ProjectName}:${ImageTag}"
           PortMappings:
             - ContainerPort: 3000
           MountPoints:
@@ -331,8 +372,12 @@ Resources:
               Value: !If [HasSesFrom, "true", "false"]
             - Name: AWS_SES_FROM
               Value: !Ref SesFromAddress
-            - Name: GREENTREE_API_KEY
-              Value: !Ref ApiKey
+          Secrets:
+            - !If
+              - HasApiKey
+              - Name: GREENTREE_API_KEY
+                ValueFrom: !Ref ApiKeySecret
+              - !Ref AWS::NoValue
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -364,11 +409,14 @@ Resources:
 
 Outputs:
   ServiceUrl:
-    Description: Public URL for GreenTree Web & Mobile API
-    Value: !Sub "http://${LoadBalancer.DNSName}"
+    Description: Public URL for GreenTree Web & Mobile API (HTTPS when CertificateArn is set)
+    Value: !If
+      - HasCertificate
+      - !Sub "https://${LoadBalancer.DNSName}"
+      - !Sub "http://${LoadBalancer.DNSName}"
   EcrRepositoryUri:
     Description: ECR Repository URI for Docker images
-    Value: !GetAtt EcrRepository.RepositoryUri
+    Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${ProjectName}"
   DocumentsBucketName:
     Description: S3 Bucket storing uploaded compliance documents
     Value: !Ref DocumentsBucket

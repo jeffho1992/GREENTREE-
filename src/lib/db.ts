@@ -114,7 +114,7 @@ export function writeDB(db: DB) {
   const dir = getDataDir();
   const dbFile = getDbFile();
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = dbFile + ".tmp";
+  const tmp = `${dbFile}.${process.pid}.${crypto.randomUUID()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2), "utf8");
   fs.renameSync(tmp, dbFile);
 }
